@@ -4200,11 +4200,15 @@ class SpencerFanoSolver:
 
         E_0 = self.engrid[0]
 
-        d_etaion_by_d_en_vec = self.get_d_etaion_by_d_en_vec()
+        # The interval of the last column is above emax_ev, and yvec is zero there. The curves end at the last
+        # interval below emax_ev, as in plot_yspectrum(). With the last column, each curve fell to zero over the
+        # top half of that interval.
+        arr_en_ev = self.engrid_mid[:-1]
+        d_etaion_by_d_en_vec = self.get_d_etaion_by_d_en_vec()[:-1]
 
-        d_etaexc_by_d_en_vec = self.get_d_etaexcitation_by_d_en_vec()
+        d_etaexc_by_d_en_vec = self.get_d_etaexcitation_by_d_en_vec()[:-1]
 
-        d_etaheat_by_d_en_vec = self.get_d_etaheating_by_d_en_vec()
+        d_etaheat_by_d_en_vec = self.get_d_etaheating_by_d_en_vec()[:-1]
 
         # The plot extends below E_0 to show where the channels stand there. Every ionisation threshold
         # is above E_0 (add_ionisation rejects any that are not), so that curve is genuinely zero;
@@ -4216,13 +4220,13 @@ class SpencerFanoSolver:
         engrid_low = np.arange(0.0, E_0, E_0 / 20.0, dtype=float)
         npts_low = len(engrid_low)
         # the three arrays are at the middle of each grid interval
-        engridfull = np.append(engrid_low, self.engrid_mid)
+        engridfull = np.append(engrid_low, arr_en_ev)
 
         detaymax = max(
             [
-                float(np.max(d_etaion_by_d_en_vec * self.engrid_mid)),
-                float(np.max(d_etaexc_by_d_en_vec * self.engrid_mid)),
-                float(np.max(d_etaheat_by_d_en_vec * self.engrid_mid)),
+                float(np.max(d_etaion_by_d_en_vec * arr_en_ev)),
+                float(np.max(d_etaexc_by_d_en_vec * arr_en_ev)),
+                float(np.max(d_etaheat_by_d_en_vec * arr_en_ev)),
             ]
         )
         ax.plot(
@@ -4247,8 +4251,8 @@ class SpencerFanoSolver:
             )
 
         ax.plot(
-            self.engrid_mid,
-            (d_etaheat_by_d_en_vec * self.engrid_mid) / detaymax,
+            arr_en_ev,
+            (d_etaheat_by_d_en_vec * arr_en_ev) / detaymax,
             marker="None",
             lw=1.5,
             color="C2",

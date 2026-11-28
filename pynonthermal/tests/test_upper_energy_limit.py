@@ -2,6 +2,7 @@
 
 import math
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
@@ -60,3 +61,44 @@ def test_n_e_uses_the_last_interval_below_emax() -> None:
         return sf.calculate_N_e(49.6)
 
     assert get_n_e(101) == pytest.approx(get_n_e(801), rel=5e-3)
+
+
+def test_array_cross_section_above_emax_gives_no_n_e() -> None:
+    # An array that is zero in each interval below emax_ev and not zero in the last column. The cross section
+    # between the middles of the intervals must not use the value of the last column. With an interpolation
+    # to that value, N(E) was above zero and the rate coefficient was zero.
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=100)
+    sf.add_ionisation(8, 1, 1e6)
+    xs_vec = np.zeros(100)
+    xs_vec[-1] = 1e-16
+    sf.add_ionisation_channel(8, 2, 1e6, 95.0, xs_vec, channelkey="above")
+    sf.solve(deposition_ev_per_s_per_cm3=1e5)
+
+    channel = sf._ionisation_channels[8, 2][0]
+    assert not channel.evaluate_xs(np.linspace(95.0, 100.0, 51)).any()
+    assert sf.get_ionisation_ratecoeff(8, 2) == 0.0
+
+    sf_without = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=100)
+    sf_without.add_ionisation(8, 1, 1e6)
+    sf_without.override_n_e(sf.get_n_e())
+    sf_without.solve(deposition_ev_per_s_per_cm3=1e5)
+    for energy_ev in (0.5, 1.0, 2.0):
+        assert sf.calculate_N_e(energy_ev) == sf_without.calculate_N_e(energy_ev) > 0.0
+
+
+def test_channel_plot_ends_below_emax() -> None:
+    # the last column has no electrons, so a curve with that column fell to zero above the last interval
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=100)
+    sf.add_ionisation(8, 1, 1e6)
+    sf.override_n_e(1e5)
+    sf.solve(deposition_ev_per_s_per_cm3=1e5)
+    fig, ax = plt.subplots()
+    try:
+        sf.plot_channels(axis=ax)
+        for line in ax.get_lines():
+            assert np.asarray(line.get_xdata(), dtype=np.float64).max() == sf.engrid_mid[-2] < sf.engrid[-1]
+        # the source is in the last intervals below emax_ev, so the heating curve is above zero at its end
+        heating_line = next(line for line in ax.get_lines() if line.get_label() == "Heating")
+        assert np.asarray(heating_line.get_ydata(), dtype=np.float64)[-1] > 0.0
+    finally:
+        plt.close(fig)
