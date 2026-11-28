@@ -2,6 +2,7 @@
 
 import math
 import tracemalloc
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -30,6 +31,39 @@ def test_heating_only_solves_the_diagonal_equation() -> None:
     assert math.isclose(sf.get_frac_heating(), 1.0, rel_tol=1e-9)
     assert sf.get_frac_ionisation_tot() > 0.0
     assert sf.get_frac_excitation_tot() > 0.0
+
+
+@pytest.mark.parametrize(
+    ("bad_input", "bad_value", "exception", "message"),
+    [
+        ("rhsvec", math.nan, ValueError, "matrix and right-hand side must be finite"),
+        ("rhsvec", math.inf, ValueError, "matrix and right-hand side must be finite"),
+        ("lossvec", math.nan, ValueError, "diagonal addition must be finite"),
+        ("lossvec", 0.0, np.linalg.LinAlgError, "matrix is singular: zero on the diagonal"),
+    ],
+)
+@pytest.mark.parametrize("heating_only_approximation", [False, True])
+def test_heating_only_keeps_the_checks_of_the_triangular_solve(
+    monkeypatch: pytest.MonkeyPatch,
+    heating_only_approximation: bool,
+    bad_input: str,
+    bad_value: float,
+    exception: type[Exception],
+    message: str,
+) -> None:
+    # the division gives the error of the triangular solve for a bad value in the right-hand side or in the
+    # loss function, and the full solver is the reference. The lowest energy is below each threshold, so the
+    # matrix of the full solver has a zero on the diagonal of row 0, and a loss function of zero is singular.
+    sf = pynonthermal.SpencerFanoSolver(npts=64, emax_ev=1000, heating_only_approximation=heating_only_approximation)
+    sf.add_ionisation(8, 2, 1e8)
+    if bad_input == "rhsvec":
+        sf.rhsvec[0] = bad_value
+    else:
+        lossvec = _get_lossvec(sf.engrid_mid, sf.get_n_e())
+        lossvec[0] = bad_value
+        monkeypatch.setattr(pynonthermal.spencerfano, "_get_lossvec", Mock(return_value=lossvec))
+    with pytest.raises(exception, match=message):
+        sf.solve(deposition_ev_per_s_per_cm3=1e5)
 
 
 def test_heating_only_needs_linear_storage() -> None:

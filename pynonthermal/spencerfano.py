@@ -2922,6 +2922,13 @@ class SpencerFanoSolver:
         if self.heating_only_approximation:
             # the matrix is zero, so the loss function alone is the diagonal of the equation, and each row
             # gives its y with one division. The triangular solve gave the same y from a matrix of zeros.
+            # The checks are those of solve_upper_triangular(), so a bad input raises as it does there.
+            if not np.isfinite(self.rhsvec).all():
+                msg = "matrix and right-hand side must be finite (no nan or inf entries)"
+                raise ValueError(msg)
+            if not np.isfinite(lossvec).all():
+                msg = "diagonal addition must be finite (no nan or inf entries)"
+                raise ValueError(msg)
             if np.any(lossvec == 0.0):
                 msg = "matrix is singular: zero on the diagonal"
                 raise np.linalg.LinAlgError(msg)
