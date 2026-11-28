@@ -391,7 +391,10 @@ MULTIPLE_IONPOT_REL_TOL: float = 0.01
 
 # The number of energies for the integral of a direct ionisation cross section over the part above its
 # potential of the grid interval that contains the potential (see IonisationChannel.from_xs()). The
-# energies are the middles of equal parts of that range.
+# energies are the middles of equal parts of that range. A feature of the cross section that is narrower
+# than one of these parts can be between two energies, and the integral then does not have it. Each other
+# grid interval has one energy, so this range has 16 times the resolution of the grid at most. A finer
+# grid resolves a narrower feature.
 NPTS_THRESHOLD_INTERVAL: int = 16
 
 

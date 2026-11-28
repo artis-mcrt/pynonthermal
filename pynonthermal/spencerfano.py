@@ -2136,7 +2136,9 @@ class SpencerFanoSolver:
             point also gets the cross section of the part above ionpot_ev of the grid interval that
             contains ionpot_ev. The solver calls a function at 16 energies in that part, and it
             interpolates an array there. A value that is not finite, or that is below zero, gives an
-            error at this call.
+            error at this call. A feature of the cross section that is narrower than the distance
+            between two of these energies needs a finer grid, as a feature that is narrower than
+            one grid interval does at other energies.
         channelkey:
             any hashable key to identify the channel in the ion. The default is the number of
             channels that the ion already has, or the next integer that no channel uses.
