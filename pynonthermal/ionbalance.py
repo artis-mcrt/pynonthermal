@@ -89,8 +89,7 @@ def get_saha_factor(temperature: float, ionpot_ev: float, partfunc_lower: float,
     ):
         msg = f"partition functions must be greater than zero and finite but are {partfunc_lower}, {partfunc_upper}"
         raise ValueError(msg)
-    # Python floats, because a numpy float16 argument overflows in the product below. math.pow()
-    # gives the same value as the ** operator, and its result type is float.
+    # Python floats, because a numpy float16 argument overflows in the quotient chi / (k_B T) below
     temperature, ionpot_ev = float(temperature), float(ionpot_ev)
     partfunc_lower, partfunc_upper = float(partfunc_lower), float(partfunc_upper)
 
@@ -550,9 +549,10 @@ def get_saha_ion_fractions(
     if n_e is None:
         assert n_elem is not None
         if saha_factors[0] == 0.0:
-            # the Boltzmann factor of the lowest stage has underflowed, so every stage above it is
-            # empty at any free electron density, and the density of a neutral gas is zero. The root
-            # find has no bracket there, and it would raise instead of giving these fractions.
+            # the Saha coefficient of the lowest stage is below the range of double precision, so
+            # every stage above it is empty at any free electron density, and the density of a
+            # neutral gas is zero. The root find has no bracket there, and it would raise instead of
+            # giving these fractions.
             return {ion_stage: 1.0 if index == 0 else 0.0 for index, ion_stage in enumerate(stages)}
         n_e = solve_charge_neutral_n_e_ratios(0.0, [(n_elem, stages[0], saha_factors)])
 

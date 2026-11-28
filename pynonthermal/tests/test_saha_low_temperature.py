@@ -9,7 +9,7 @@ IONPOT_H_EV = 13.598434599702
 
 
 def test_saha_factor_at_a_low_temperature() -> None:
-    # exp(-chi / (k_B T)) is 1.9e-327 at 210 K, below the smallest double of 4.9e-324. The complete
+    # exp(-chi / (k_B T)) is 4.5e-327 at 210 K, below the smallest double of 4.9e-324. The complete
     # coefficient is in the range, and the product of the factors gave zero.
     assert math.exp(-IONPOT_H_EV / pynonthermal.ionbalance.K_B / 210.0) == 0.0
     saha_factor = pynonthermal.ionbalance.get_saha_factor(210.0, IONPOT_H_EV, 2.0, 1.0)
@@ -50,7 +50,7 @@ def test_saha_factor_agrees_with_the_product_of_its_factors() -> None:
 
 
 def test_saha_factor_below_the_range_is_zero() -> None:
-    # at 100 K the coefficient of hydrogen is about 1e-682, so zero is the correct double, and the
+    # at 100 K the coefficient of hydrogen is about 1e-667, so zero is the correct double, and the
     # charge-neutral gas is neutral
     assert pynonthermal.ionbalance.get_saha_factor(100.0, IONPOT_H_EV, 2.0, 1.0) == 0.0
     fractions = pynonthermal.ionbalance.get_saha_ion_fractions(
