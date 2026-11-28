@@ -305,11 +305,6 @@ class _ChannelFill:
     partial_rows: npt.NDArray[np.intp]
     partial_columns: npt.NDArray[np.intp]
     partial_unit_terms: npt.NDArray[np.float64]
-    # the column of the grid interval that contains the ionisation potential, or -1 if the grid has no such
-    # column, and the terms of that column in the rows 0 to threshold_column for a unit population (see
-    # SpencerFanoSolver._get_threshold_column())
-    threshold_column: int
-    threshold_unit_terms: npt.NDArray[np.float64]
 
 
 @dataclasses.dataclass(slots=True, eq=False)
@@ -1857,13 +1852,6 @@ class SpencerFanoSolver:
         # interval. Each row and column pair occurs one time, so one indexed write adds all of them.
         sfmatrix[fill.partial_rows, fill.partial_columns] += n_ion * fill.partial_unit_terms
 
-        threshold_column = fill.threshold_column
-        if threshold_column >= 0:
-            # the column of the grid interval that contains the ionisation potential
-            sfmatrix[: threshold_column + 1, threshold_column] += n_ion * fill.threshold_unit_terms
-            # that column is at or below xsstartindex, and it also has the source of the Auger electrons
-            xsstartindex = min(xsstartindex, threshold_column)
-
         self._subtract_auger_electrons(n_ion, channel, xsstartindex, matrix=sfmatrix)
 
     def _subtract_auger_electrons(
@@ -1879,9 +1867,8 @@ class SpencerFanoSolver:
         # every grid energy below their energy. This is the source term of the Auger electrons in
         # equation 8 of S20. A channel with mean_auger_electron has one electron in the source term,
         # with the mean total energy of the Auger electrons of its subshell, as in ARTIS.
-        # Each row is below the energy of an Auger electron, and that energy is below ionpot_ev. The
-        # first column is the column of the grid interval that contains ionpot_ev, or a later column, so
-        # each row starts at xsstartindex and is not above the diagonal column.
+        # Each row is below the energy of an Auger electron, and that energy is below ionpot_ev, so
+        # each row starts at xsstartindex.
         auger_rowstop, auger_lastrow_weight = self._get_auger_electron_rows(channel)
         if auger_rowstop <= 0:
             return
@@ -2009,53 +1996,8 @@ class SpencerFanoSolver:
         partial_columns = np.concatenate((columns1, columns2))
         partial_unit_terms = np.concatenate((terms1, terms2))
 
-        # The column of the grid interval that contains the ionisation potential. Its grid point is not
-        # above the potential, so the ranges above do not include it, and its upper limit of epsilon comes
-        # from the middle of the active part of the interval (see _get_threshold_column()). The terms are
-        # the same two means as for the other columns: the probability that the loss epsilon of the primary
-        # is more than the offset to the row, less the probability that the secondary is above the row. Each
-        # is a mean over one grid interval of the lower limit, so the rows hold the exact mean energy of
-        # both electrons. The column has few rows with a term that is not zero or one, so the terms of each
-        # row come from the integral of the distribution function, with no ranges of columns.
-        threshold_column, epsilon_upper = self._get_threshold_column(channel)
-        threshold_unit_terms = np.zeros(0)
-        if threshold_column >= 0 and channel.xs_grid[threshold_column] == 0.0:
-            # a column with no cross section adds nothing
-            threshold_column = -1
-        if threshold_column >= 0:
-            atan_upper = math.atan((epsilon_upper - ionpot_ev) / J)
-
-            def distribution_integral(epsilon: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-                # the integral from ionpot_ev to epsilon of the probability that the loss is less than x. The
-                # probability is one above the upper limit of epsilon.
-                u = np.maximum(np.minimum(epsilon, epsilon_upper) - ionpot_ev, 0.0) / J
-                integral = J * (u * np.arctan(u) - 0.5 * np.log1p(u * u))
-                return integral / atan_upper + np.maximum(epsilon - epsilon_upper, 0.0)
-
-            lowers_primary = (threshold_column - np.arange(threshold_column + 1, dtype=np.float64)) * deltaen
-            lowers_secondary = self.engrid[: threshold_column + 1] + ionpot_ev
-            primary_crosses_row = (
-                1.0
-                - (distribution_integral(lowers_primary + deltaen) - distribution_integral(lowers_primary)) / deltaen
-            )
-            secondary_above_row = (
-                1.0
-                - (distribution_integral(lowers_secondary + deltaen) - distribution_integral(lowers_secondary))
-                / deltaen
-            )
-            threshold_unit_terms = (
-                float(channel.xs_grid[threshold_column]) * deltaen * (primary_crosses_row - secondary_above_row)
-            )
-
         # the fill is shared by every later call for the channel, so a write must raise
-        arrays = (
-            unit_prefactors,
-            int_eps_uppers,
-            atan_mean_offsets,
-            atan_mean_rows,
-            partial_unit_terms,
-            threshold_unit_terms,
-        )
+        arrays = (unit_prefactors, int_eps_uppers, atan_mean_offsets, atan_mean_rows, partial_unit_terms)
         for arr in (*arrays, partial_rows, partial_columns):
             arr.flags.writeable = False
 
@@ -2070,26 +2012,7 @@ class SpencerFanoSolver:
             partial_rows=partial_rows,
             partial_columns=partial_columns,
             partial_unit_terms=partial_unit_terms,
-            threshold_column=threshold_column,
-            threshold_unit_terms=threshold_unit_terms,
         )
-
-    def _get_threshold_column(self, channel: IonisationChannel) -> tuple[int, float]:
-        # The column of the grid interval that contains the ionisation potential of a direct channel, or that
-        # starts at it, and the upper limit of the energy loss epsilon for that column. The column is -1 if
-        # the potential is outside the grid.
-        # The other columns take the secondary-electron distribution at their grid point engrid[j]. The
-        # grid point of this column is not above the potential, so no ionisation has that energy. Only the
-        # part of the interval above the potential is active, and the column takes the distribution at the
-        # middle of that part. IonisationChannel.from_xs() gives the column the mean of the cross section
-        # over the whole interval. The matrix fill and _ionisation_energy_below_e0() both call this method,
-        # so they always agree.
-        ionpot_ev = channel.ionpot_ev
-        if not self.engrid[0] <= ionpot_ev <= self.engrid[-1]:
-            return -1, ionpot_ev
-        threshold_column = int(np.searchsorted(self.engrid, ionpot_ev, side="right")) - 1
-        en_active_mid = 0.5 * (ionpot_ev + float(self.engrid[threshold_column]) + self.deltaen)
-        return threshold_column, 0.5 * (en_active_mid + ionpot_ev)
 
     def _get_auger_electron_rows(self, channel: IonisationChannel) -> tuple[int, float]:
         # the rows of the source term of the Auger electrons of a channel, as (rowstop, weight).
@@ -2209,8 +2132,11 @@ class SpencerFanoSolver:
             array cannot change it. calculate_N_e() needs the cross section between these energies
             just above the ionisation potential: it calls a function there, and interpolates an array.
             An autoionisation channel uses only the values of the array, as add_excitation() does. A
-            direct ionisation starts at the first point of engrid above ionpot_ev, so the grid interval
-            that contains ionpot_ev has no ionisation.
+            direct ionisation starts at the first point of engrid above ionpot_ev. The column of that
+            point also gets the cross section of the part above ionpot_ev of the grid interval that
+            contains ionpot_ev. The solver calls a function at 16 energies in that part, and it
+            interpolates an array there. A value that is not finite, or that is below zero, gives an
+            error at this call.
         channelkey:
             any hashable key to identify the channel in the ion. The default is the number of
             channels that the ion already has, or the next integer that no channel uses.
@@ -3521,10 +3447,6 @@ class SpencerFanoSolver:
         ionpot_ev = channel.ionpot_ev
         J = channel.J_ev
         epsilon_uppers = np.minimum((self.engrid + ionpot_ev) / 2, self.engrid)
-        threshold_column, epsilon_upper_threshold = self._get_threshold_column(channel)
-        if threshold_column >= 0:
-            # the column of the grid interval that contains the potential has an upper limit of its own
-            epsilon_uppers[threshold_column] = epsilon_upper_threshold
         atan_uppers = np.arctan((epsilon_uppers - ionpot_ev) / J)
 
         def atan_integral(epsilon: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
