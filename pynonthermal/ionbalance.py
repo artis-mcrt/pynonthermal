@@ -97,14 +97,15 @@ def get_saha_factor(temperature: float, ionpot_ev: float, partfunc_lower: float,
     # precision at a low temperature, where the coefficient with the temperature factor is still in the
     # range. For hydrogen at 210 K, the product of the factors gave zero, and the coefficient is 3.297e-308.
     # A coefficient below the range still gives zero. The two partition functions also have one logarithm
-    # each, because their ratio alone can be outside the range.
+    # each, because their ratio alone can be outside the range. The division by the temperature is first,
+    # because chi / k_B alone can be above the range.
     ln_saha_factor = (
         math.log(2.0)
         + math.log(partfunc_upper)
         - math.log(partfunc_lower)
         + math.log(SAHA_CONST)
         + 1.5 * math.log(temperature)
-        - ionpot_ev / K_B / temperature
+        - ionpot_ev / temperature / K_B
     )
     try:
         return math.exp(ln_saha_factor)

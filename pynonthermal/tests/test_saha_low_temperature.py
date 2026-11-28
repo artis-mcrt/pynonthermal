@@ -84,6 +84,22 @@ def test_saha_factor_with_a_partition_function_ratio_below_the_range() -> None:
     assert math.isclose(saha_factor, 2.4e-258, rel_tol=0.05)
 
 
+def test_saha_factor_with_a_quotient_of_the_potential_above_the_range() -> None:
+    # chi / k_B is 2.3e308, above the largest double of 1.8e308, and chi / (k_B T) is 2.3
+    assert math.isinf(2e304 / pynonthermal.ionbalance.K_B)
+    saha_factor = pynonthermal.ionbalance.get_saha_factor(1e308, 2e304, 1e308, 5e-324)
+    expected_ln = (
+        math.log(2.0)
+        + math.log(5e-324)
+        - math.log(1e308)
+        + math.log(pynonthermal.ionbalance.SAHA_CONST)
+        + 462.0 * math.log(10.0)
+        - 2e-4 / pynonthermal.ionbalance.K_B
+    )
+    assert math.isclose(math.log(saha_factor), expected_ln, rel_tol=1e-12)
+    assert math.isclose(saha_factor, 2.34e-155, rel_tol=0.01)
+
+
 def test_saha_factor_above_the_range_is_infinite() -> None:
     # at 1e200 K the coefficient is about 1e315, above the largest double. math.exp() raises an OverflowError
     # there, and the product of the factors gave inf.
