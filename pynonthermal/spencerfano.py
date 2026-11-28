@@ -3234,16 +3234,16 @@ class SpencerFanoSolver:
         multiple ionisation, and the electrons of an autoionisation). calculate_frac_heating() adds
         the energy of those electrons at or below emin_ev in a different term.
 
+        calculate_frac_heating() does not call this method. It adds an energy for the electrons that
+        appear below emin_ev, and that energy is not the integral of E N(E) from zero to emin_ev. The
+        energy also has a part from the electrons that appear in the first grid interval above emin_ev.
+
         For an excitation or an autoionisation, the method interpolates the product of y and the cross
         section between the middle energies (engrid_mid). The cross section of the grid is zero at
         each middle energy below the threshold. N(E) thus has a grid error of first order for an
         electron that comes from an energy between the threshold and the next middle energy. If the
         cross section is finite at the threshold, N(E) is too small there. This applies only to an
         energy_ev smaller than one grid interval. A larger npts decreases the error.
-
-        calculate_frac_heating() does not call this method. It adds an energy for the electrons that
-        appear below emin_ev, and that energy is not the integral of E N(E) from zero to emin_ev. The
-        energy also has a part from the electrons that appear in the first grid interval above emin_ev.
         """
         # both this method and calculate_frac_heating() read yvec, which exists only after solve()
         self._require_solved()
