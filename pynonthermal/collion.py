@@ -389,6 +389,11 @@ def get_arxs_array_shell(
 # single direct ionisation has no such check.
 MULTIPLE_IONPOT_REL_TOL: float = 0.01
 
+# The number of energies for the mean of a direct ionisation cross section over the grid interval that
+# contains its potential (see IonisationChannel.from_xs()). The energies are the middles of equal parts
+# of the interval above the potential.
+NPTS_THRESHOLD_INTERVAL: int = 16
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class IonisationChannel:
@@ -422,9 +427,10 @@ class IonisationChannel:
     """The cross section [cm^2] of each column of the solver matrix.
 
     The value of column j is at the middle of its grid interval, SpencerFanoSolver.engrid_mid[j]. A direct
-    ionisation has zero in each interval that starts at or below ionpot_ev, because the matrix fill starts
-    at the first grid point above ionpot_ev. An autoionisation channel has zero where the middle of the
-    interval is below ionpot_ev, as an excitation has.
+    ionisation has zero in each interval that ends at or below ionpot_ev. The interval that contains
+    ionpot_ev, or that starts at it, holds the mean of the cross section over the whole interval, with zero
+    below ionpot_ev. An autoionisation channel has zero where the middle of the interval is below
+    ionpot_ev, as an excitation has.
     """
 
     J_ev: float
@@ -488,19 +494,7 @@ class IonisationChannel:
 
     def evaluate_xs(self, energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         """Evaluate and check the cross section at each supplied energy."""
-        values = np.asarray(self.xs(energies_ev), dtype=np.float64)
-        name = f"The cross section of ionisation channel {self.key}"
-        if values.shape != energies_ev.shape:
-            msg = f"{name} must have shape {energies_ev.shape}, but has shape {values.shape}"
-            raise ValueError(msg)
-        invalid = ~np.isfinite(values) | (values < 0.0)
-        if invalid.any():
-            index = int(np.flatnonzero(invalid)[0])
-            msg = (
-                f"{name} must be finite and non-negative. Its value at {energies_ev[index]} eV is {values[index]} cm^2."
-            )
-            raise ValueError(msg)
-        return values
+        return _evaluate_xs(self.xs, energies_ev, f"The cross section of ionisation channel {self.key}")
 
     @property
     def extra_electron_energy_ev(self) -> float:
@@ -686,11 +680,25 @@ class IonisationChannel:
             xs_grid[arr_enev_mid < ionpot_ev] = 0.0
         else:
             _check_zero_below_ionpot(arr_enev_mid, xs_grid, ionpot_ev, name)
-            # The matrix fill of the solver starts at the first grid point above the ionisation potential,
-            # because the secondary-electron distribution of a column uses the energy arr_enev[j]. The
-            # analysis integrates the whole array. So the interval that contains the potential, or that
-            # starts at it, has no cross section, also where its middle is above the potential.
+            # The secondary-electron distribution of a column uses the energy arr_enev[j], so the value at
+            # the middle of an interval applies only to an interval that starts above the potential.
             xs_grid[arr_enev <= ionpot_ev] = 0.0
+            # The interval that contains the potential, or that starts at it, is active only above the
+            # potential. Its column holds the mean of the cross section over the whole interval, with zero
+            # below the potential. The solver gives that column a matrix fill of its own (see
+            # SpencerFanoSolver._get_threshold_column()). With zero in that column, a cross section that is
+            # narrower than one interval above its potential had no ionisation.
+            deltaen = float(arr_enev[1] - arr_enev[0])
+            if arr_enev[0] <= ionpot_ev <= arr_enev[-1]:
+                threshold_column = int(np.searchsorted(arr_enev, ionpot_ev, side="right")) - 1
+                width_active = float(arr_enev[threshold_column]) + deltaen - ionpot_ev
+                arr_enev_active = ionpot_ev + width_active * (np.arange(NPTS_THRESHOLD_INTERVAL) + 0.5) / (
+                    NPTS_THRESHOLD_INTERVAL
+                )
+                arr_enev_active.flags.writeable = False
+                # these energies are between the points of the grid, so the message of a bad value gives its energy
+                xs_active = _evaluate_xs(xs, arr_enev_active, name)
+                xs_grid[threshold_column] = float(xs_active.mean()) * width_active / deltaen
         xs_grid.flags.writeable = False
 
         # calculate_N_e() evaluates the cross section between the points of the energy grid, so a
@@ -721,6 +729,21 @@ class IonisationChannel:
             auger_electron_energy_ev=float(auger_ev),
             autoionisation=autoionisation,
         )
+
+
+def _evaluate_xs(xs: CrossSectionFunc, energies_ev: npt.NDArray[np.float64], name: str) -> npt.NDArray[np.float64]:
+    # the checked cross section of a function at energies that are not the energies of the grid. name
+    # identifies the cross section in an error message.
+    values = np.asarray(xs(energies_ev), dtype=np.float64)
+    if values.shape != energies_ev.shape:
+        msg = f"{name} must have shape {energies_ev.shape}, but has shape {values.shape}"
+        raise ValueError(msg)
+    invalid = ~np.isfinite(values) | (values < 0.0)
+    if invalid.any():
+        index = int(np.flatnonzero(invalid)[0])
+        msg = f"{name} must be finite and non-negative. Its value at {energies_ev[index]} eV is {values[index]} cm^2."
+        raise ValueError(msg)
+    return values
 
 
 def _resolve_auger_electron_energy_ev(

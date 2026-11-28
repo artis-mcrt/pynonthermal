@@ -322,7 +322,10 @@ def test_inputs_are_at_the_middle_of_each_grid_interval() -> None:
         xs_grid = sf._ionisation_channels[(10, 1)][0].xs_grid
         above = sf.engrid > 30.0
         assert np.array_equal(xs_grid[above], bethe_like_xs(sf.engrid_mid[above]))
-        assert not xs_grid[~above].any()
+        # the interval that contains the potential holds the mean of the cross section over the interval
+        threshold_column = int(np.flatnonzero(above)[0]) - 1
+        assert 0.0 < xs_grid[threshold_column] < xs_grid[threshold_column + 1]
+        assert not xs_grid[:threshold_column].any()
         xs_vec = sf.excitationlists[(10, 1)]["line"].xs_vec
         at_or_above = sf.engrid_mid >= 12.0
         assert np.array_equal(xs_vec[at_or_above], 1.2e-15 / sf.engrid_mid[at_or_above])
@@ -340,14 +343,15 @@ def test_inputs_are_at_the_middle_of_each_grid_interval() -> None:
     ("ionpot_ev", "first_column"),
     [
         # the grid points are at 1, 2, 3, ... eV, and the middle of the interval of column j is at j + 1.5 eV
-        (30.0, 30),  # the potential on the grid point of column 29: the fill starts at column 30
+        (30.0, 30),  # the potential on the grid point of column 29: the whole interval of column 29 is active
         (30.25, 30),  # the potential between the grid point of column 29 and the middle of its interval
         (30.75, 30),  # the potential above the middle of the interval of column 29
     ],
 )
 def test_fractions_sum_to_one_at_the_start_of_an_ionisation(ionpot_ev: float, first_column: int) -> None:
-    # a direct ionisation starts at the first grid point above the potential, also where the middle of the
-    # interval that contains the potential is above it. The matrix and the analysis use the same columns.
+    # A direct ionisation takes the cross section at the middle of each interval that starts above the
+    # potential. The interval that contains the potential, or that starts at it, holds the mean of the cross
+    # section over the interval, with zero below the potential. The matrix and the analysis use the same columns.
     def xs(en_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         u = np.maximum(np.asarray(en_ev, dtype=np.float64) / ionpot_ev, 1.0)
         return 1e-16 * np.log(u) / u
@@ -357,8 +361,12 @@ def test_fractions_sum_to_one_at_the_start_of_an_ionisation(ionpot_ev: float, fi
         sf.add_ionisation_channel(10, 1, 1e8, ionpot_ev, xs, "direct")
         sf.override_n_e(1e6)
         xs_grid = sf._ionisation_channels[(10, 1)][0].xs_grid
-        assert not xs_grid[:first_column].any()
+        assert not xs_grid[: first_column - 1].any()
         assert xs_grid[first_column] == xs(sf.engrid_mid[first_column : first_column + 1])[0] > 0.0
+        # the integral of the cross section from the potential to the end of the interval, over deltaen
+        arr_en_active = np.linspace(ionpot_ev, float(sf.engrid[first_column]), 20001)
+        xs_mean = float(np.trapezoid(xs(arr_en_active), arr_en_active)) / sf.deltaen
+        assert math.isclose(xs_grid[first_column - 1], xs_mean, rel_tol=2e-3)
         sf.solve(deposition_ev_per_s_per_cm3=1e8)
         assert sf.get_frac_ionisation_tot() > 0.1
         assert abs(sf.get_frac_sum() - 1.0) < 1e-12

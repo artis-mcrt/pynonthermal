@@ -12,6 +12,7 @@ The comments cite these publications by their labels:
 """
 
 import contextlib
+import functools
 import itertools
 import json
 import math
@@ -709,8 +710,20 @@ def _reference_ionisation_fill(
         prefactors = np.divide(
             n_ion * channel.xs_grid * deltaen, atan_epsilon, out=np.zeros(npts), where=atan_epsilon != 0.0
         )
-    prefactors[engrid < ionpot_ev] = 0.0
+    prefactors[engrid <= ionpot_ev] = 0.0
     epsilon_uppers = np.minimum((engrid + ionpot_ev) / 2, engrid)
+    if engrid[0] <= ionpot_ev <= engrid[-1]:
+        # The column of the grid interval that contains the potential. Its upper limit of epsilon is for a
+        # primary at the middle of the part of the interval above the potential.
+        threshold_column = int(np.flatnonzero(engrid <= ionpot_ev)[-1])
+        en_active_mid = 0.5 * (ionpot_ev + engrid[threshold_column] + deltaen)
+        epsilon_uppers[threshold_column] = 0.5 * (en_active_mid + ionpot_ev)
+        prefactors[threshold_column] = (
+            n_ion
+            * channel.xs_grid[threshold_column]
+            * deltaen
+            / math.atan((epsilon_uppers[threshold_column] - ionpot_ev) / J)
+        )
     atan_uppers = np.arctan((epsilon_uppers - ionpot_ev) / J)
 
     def atan_integral(epsilon: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
@@ -863,12 +876,14 @@ def test_custom_ionisation_channel_matches_the_builtin_path() -> None:
     ):
         sf_builtin.add_ionisation(Z, ion_stage, n_ion=n_ion)
         for shell in shells:
+            # a function, as the built-in path has. The interval that contains the potential holds the mean of
+            # the function, and an array has only the values at the middles of the intervals.
             sf_custom.add_ionisation_channel(
                 Z,
                 ion_stage,
                 n_ion=n_ion,
                 ionpot_ev=float(shell["ionpot_ev"]),
-                xs_vec=pynonthermal.collion.get_arxs_array_shell(sf_custom.engrid_mid, shell),
+                xs_vec=functools.partial(pynonthermal.collion.get_arxs_array_shell, shell=shell),
             )
 
         assert sf_custom.sfmatrix.tobytes() == sf_builtin.sfmatrix.tobytes()

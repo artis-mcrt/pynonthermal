@@ -610,11 +610,15 @@ with pynonthermal.SpencerFanoSolver() as sf:
   transitions below `emin_ev`. The solver counts the energy of electrons that thermalise below this limit as heating.
 - `xs_vec`, and `transitionkey`: the key to pass to `get_excitation_ratecoeff()`.
 
-`sf.calculate_N_e()` integrates over a domain just above the ionisation potential that is narrower than
-one bin of the grid. A cross section given as a function is called there; an array can only be interpolated, so
-resolve that region with `npts` if it matters for your ion. `get_frac_heating()` does not call
-`calculate_N_e()`, so the heating fraction needs no value between the grid points. An
-[autoionisation channel](#excitation-autoionisation) uses only the values on the grid, as
+The grid interval that contains the ionisation potential of a direct-ionisation channel is active only
+above the potential. The solver gives that interval the mean of the cross section over the interval, with
+zero below the potential. It calculates the mean from 16 values between the potential and the end of the
+interval, so a cross section that starts inside an interval has its ionisation on each grid.
+`sf.calculate_N_e()` also integrates over a domain just above the ionisation potential that is narrower
+than one bin of the grid. A cross section given as a function is called at these energies; an array can
+only be interpolated, so resolve that region with `npts` if it matters for your ion. Apart from the
+interval of the potential, the energy fractions use only the values at the middles of the grid intervals.
+An [autoionisation channel](#excitation-autoionisation) uses only the values on the grid, as
 `add_excitation()` does.
 
 The solver keeps the Lorentzian secondary-electron distribution of [Kozma and Fransson (1992, ApJ, 390, 602–621, doi:10.1086/171311)](https://ui.adsabs.harvard.edu/abs/1992ApJ...390..602K/abstract) (their equation 4),
