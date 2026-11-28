@@ -1,6 +1,7 @@
 """Check the Saha coefficient where its Boltzmann factor alone is below the range of double precision."""
 
 import math
+import sys
 
 import pynonthermal.ionbalance
 
@@ -21,9 +22,19 @@ def test_saha_factor_at_a_low_temperature() -> None:
     fractions = pynonthermal.ionbalance.get_saha_ion_fractions(
         1, [1, 2], 210.0, n_elem=n_elem, partfuncs={1: 2.0, 2: 1.0}
     )
-    # the coefficient is near the lower limit of the normal doubles, so the root search loses digits
-    assert math.isclose(fractions[2], math.sqrt(saha_factor / n_elem), rel_tol=1e-5)
-    assert math.isclose(fractions[2], 1.82e-159, rel_tol=5e-3)
+    # the quotient K / n is 3.3e-318, a subnormal double with few digits, so each factor has its own square root
+    assert math.isclose(fractions[2], math.sqrt(saha_factor) / math.sqrt(n_elem), rel_tol=1e-10)
+    assert math.isclose(fractions[2], 1.8158e-159, rel_tol=1e-4)
+    assert fractions[1] == 1.0
+
+    # at 205 K the coefficient is a subnormal double, and the root search still gives the fraction
+    saha_factor = pynonthermal.ionbalance.get_saha_factor(205.0, IONPOT_H_EV, 2.0, 1.0)
+    assert 0.0 < saha_factor < sys.float_info.min
+    assert math.isclose(saha_factor, 3.489e-316, rel_tol=1e-3)
+    fractions = pynonthermal.ionbalance.get_saha_ion_fractions(
+        1, [1, 2], 205.0, n_elem=n_elem, partfuncs={1: 2.0, 2: 1.0}
+    )
+    assert math.isclose(fractions[2], math.sqrt(saha_factor) / math.sqrt(n_elem), rel_tol=1e-10)
     assert fractions[1] == 1.0
 
 
