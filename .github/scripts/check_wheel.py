@@ -15,8 +15,8 @@ assert all(fraction > 0.0 for fraction in fractions)
 # The energy sum is one to rounding on each grid, also with an error in one channel. Thus the sum does not
 # show an error in the data of the wheel.
 assert math.isclose(sf.get_frac_sum(), 1.0, abs_tol=1e-9)
-# The reference excitation fraction is for the default grid of 4096 points. A grid of 200 points gives 0.09545,
-# so the tolerance is much smaller than the grid error of a coarse grid.
+# The reference excitation fraction is for the default grid of 4096 points. A grid of 200 points gives about
+# 0.0954, so the tolerance is much smaller than the grid error of a coarse grid.
 assert math.isclose(sf.get_frac_excitation_tot(), 0.093245, rel_tol=1e-3)
 
 # The chained comparisons also reject nan.
