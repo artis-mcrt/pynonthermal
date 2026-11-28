@@ -86,6 +86,41 @@ def test_array_cross_section_above_emax_gives_no_n_e() -> None:
         assert sf.calculate_N_e(energy_ev) == sf_without.calculate_N_e(energy_ev) > 0.0
 
 
+@pytest.mark.parametrize(("emax_ev", "npts"), [(100, 183), (3000, 43), (1000, 122), (100, 101)])
+def test_array_cross_section_at_emax_is_that_of_the_last_interval_below_emax(emax_ev: float, npts: int) -> None:
+    # On the first three grids, a top of the grid from the last two middle energies is one rounding step
+    # below emax_ev. The function of the array then gave the mean of the last two values at emax_ev.
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=emax_ev, npts=npts)
+    xs_vec = np.where(sf.engrid_mid > 0.5 * emax_ev, 1e-17, 0.0)
+    xs_vec[-1] = 1e-16
+    sf.add_ionisation_channel(8, 2, 1e6, 0.5 * emax_ev, xs_vec, channelkey="array")
+
+    channel = sf._ionisation_channels[8, 2][0]
+    arr_xs = channel.evaluate_xs(np.array([sf.engrid_mid[-2], sf.engrid[-1], sf.engrid_mid[-1]]))
+    assert arr_xs.tolist() == [1e-17, 1e-17, 1e-16]
+
+
+def test_last_column_of_array_cross_section_does_not_change_n_e() -> None:
+    # The threshold of 98 eV is near the emax_ev of 100 eV, so the integrals of N(E) at 0.5 eV and at 1 eV
+    # end at emax_ev, and calculate_N_e() evaluates the cross section there. The last column has no
+    # electrons, so its cross section has no effect on N(E). On this grid, the function of the array gave
+    # the mean of the last two values at emax_ev, and N(E) changed by a fraction of 1.3e-4.
+    def get_solver(xs_last_column: float) -> pynonthermal.SpencerFanoSolver:
+        sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=183)
+        sf.add_ionisation(8, 1, 1e6)
+        xs_vec = np.where(sf.engrid_mid > 98.0, 1e-17, 0.0)
+        xs_vec[-1] = xs_last_column
+        sf.add_ionisation_channel(8, 2, 1e6, 98.0, xs_vec, channelkey="array")
+        sf.override_n_e(1e5)
+        sf.solve(deposition_ev_per_s_per_cm3=1e5)
+        return sf
+
+    sf = get_solver(1e-16)
+    sf_same_value = get_solver(1e-17)
+    for energy_ev in (0.5, 1.0):
+        assert sf.calculate_N_e(energy_ev) == sf_same_value.calculate_N_e(energy_ev) > 0.0
+
+
 def test_channel_plot_ends_below_emax() -> None:
     # the last column has no electrons, so a curve with that column fell to zero above the last interval
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=100)

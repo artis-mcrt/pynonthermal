@@ -852,16 +852,16 @@ class _GridXs:
     def __call__(self, en_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         above = en_ev >= self.ionpot_ev if self.keep_threshold else en_ev > self.ionpot_ev
         # The last energy of arr_enev is the middle of the interval above the top of the grid, which has no
-        # electrons (see sourcevec in SpencerFanoSolver.__init__()). Below the top of the grid, the value of
-        # the last interval below the top applies up to the top, as for the solution in calculate_N_e(). An
-        # interpolation to the last value of the array used a cross section from above the top of the grid.
-        # Above the top, the function keeps the interpolation, so it gives the last value of the array at the
-        # last energy of arr_enev.
-        # the spacing of the last two energies, because the array can start with an energy that is not a middle
-        en_top = self.arr_enev[-1] - 0.5 * (self.arr_enev[-1] - self.arr_enev[-2])
-        xs_below_top = np.interp(en_ev, self.arr_enev[:-1], self.xs_grid[:-1], left=0.0)
-        xs_above_top = np.interp(en_ev, self.arr_enev, self.xs_grid, left=0.0, right=0.0)
-        return np.where(above, np.where(en_ev <= en_top, xs_below_top, xs_above_top), 0.0)
+        # electrons (see sourcevec in SpencerFanoSolver.__init__()). Below that energy, the value of the last
+        # interval below the top of the grid applies, as for the solution in calculate_N_e(). An interpolation
+        # to the last value of the array used a cross section from above the top of the grid. At the last
+        # energy of arr_enev, the function gives the last value of the array, and it gives zero above it.
+        # The limit is the last energy of arr_enev, and the function does not calculate the top of the grid.
+        # A top from the last two energies can be one rounding step below emax_ev. The function then
+        # interpolated at emax_ev, where calculate_N_e() ends its integrals.
+        xs_below_last = np.interp(en_ev, self.arr_enev[:-1], self.xs_grid[:-1], left=0.0)
+        xs_from_last = np.where(en_ev == self.arr_enev[-1], self.xs_grid[-1], 0.0)
+        return np.where(above, np.where(en_ev < self.arr_enev[-1], xs_below_last, xs_from_last), 0.0)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
