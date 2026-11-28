@@ -857,7 +857,8 @@ class _GridXs:
         # interpolation to the last value of the array used a cross section from above the top of the grid.
         # Above the top, the function keeps the interpolation, so it gives the last value of the array at the
         # last energy of arr_enev.
-        en_top = self.arr_enev[-1] - 0.5 * (self.arr_enev[1] - self.arr_enev[0])
+        # the spacing of the last two energies, because the array can start with an energy that is not a middle
+        en_top = self.arr_enev[-1] - 0.5 * (self.arr_enev[-1] - self.arr_enev[-2])
         xs_below_top = np.interp(en_ev, self.arr_enev[:-1], self.xs_grid[:-1], left=0.0)
         xs_above_top = np.interp(en_ev, self.arr_enev, self.xs_grid, left=0.0, right=0.0)
         return np.where(above, np.where(en_ev <= en_top, xs_below_top, xs_above_top), 0.0)
