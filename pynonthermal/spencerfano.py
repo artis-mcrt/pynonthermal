@@ -613,7 +613,6 @@ class SpencerFanoSolver:
         self._stage_matrices = {}
 
         self._ionpopdict = {}  # key is (Z, ion_stage) value is number density
-        self._ionpopdict_view = types.MappingProxyType(self._ionpopdict)
 
         # key is (Z, ion_stage) value is {transitionkey: ExcitationTransition}
         self.excitationlists = {}
@@ -701,7 +700,8 @@ class SpencerFanoSolver:
         A write to the view raises a TypeError. To change a population, make a new solver, or use the
         ionisation balance of add_element().
         """
-        return self._ionpopdict_view
+        # a new view at each call, because the solver keeps no view that copy.deepcopy() cannot copy
+        return types.MappingProxyType(self._ionpopdict)
 
     @property
     def lotz_a_cm2_ev2(self) -> float:

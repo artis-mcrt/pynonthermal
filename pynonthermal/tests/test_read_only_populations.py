@@ -43,7 +43,10 @@ def test_view_follows_the_populations_of_a_balance() -> None:
     sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=1000, npts=256)
     sf.add_element(Z=8, n_elem=1e8, recomb_ratecoeffs={2: 1e-12, 3: 3e-12, 4: 5e-12, 5: 1e-11})
     view = sf.ionpopdict
+    populations_guess = dict(view)
     sf.solve(deposition_ev_per_s_per_cm3=1e3)
-    assert view is sf.ionpopdict
+    # the view from before the solve shows the populations of the balance, and not the first guess
+    assert view == sf.ionpopdict
+    assert view != populations_guess
     assert math.isclose(sum(view.values()), 1e8, rel_tol=1e-12)
     assert math.isclose(view[8, 2], sf.get_ion_fractions(8)[2] * 1e8, rel_tol=1e-12)
