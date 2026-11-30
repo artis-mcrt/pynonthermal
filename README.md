@@ -357,14 +357,17 @@ Points to note:
 - The balance includes only non-thermal ionisation and the recombination that you give. It does not
   include thermal collisional ionisation, photoionisation, or charge exchange. The ion fractions
   therefore depend on the deposition rate density, unlike the fixed-population case.
-- The top stage of the chain is a sink. Its ionisation is an energy loss in the matrix, but the ions
-  it makes have no stage to go to. An ionisation of the top stage leaves the chain. A built-in
-  channel with Auger data that passes the top stage from a lower stage also leaves the chain. The
-  solver gives a warning if the rate of these events exceeds 1 % of the total ionisation rate of the
-  element. The ratio of the two rates is the fraction of the ionisation events of the element that
-  leave the chain. The ratio does not estimate the omitted population. Extend the chain with a rate
-  coefficient for the next stage. If a channel of a stage removes `k` electrons, extend the chain to
-  that stage plus `k`.
+- The chain has no stage above its top stage. These ionisations go above the top stage, and thus
+  they leave the chain:
+  - each ionisation of the top stage;
+  - each ionisation of a lower stage that removes more electrons than the number of stages above
+    that stage in the chain.
+
+  The matrix counts the energy loss of these ionisations. Their ions go to the top stage.
+- The solver gives a warning if more than 1 % of the ionisation events of the element leave the
+  chain. This fraction does not estimate the population above the chain. To remove the warning,
+  extend the chain. If a channel of stage `i` removes `k` electrons, extend the chain to stage
+  `i + k`.
 - The free electron density comes from charge neutrality, unless `override_n_e()` gives it.
 
 The functions behind the balance are in `pynonthermal.ionbalance`:
@@ -505,10 +508,11 @@ For each subshell with a fitted cross section and Auger data, the option does th
   `add_element()` sends those ions two stages up. The total cross section of the subshell does not change.
 
 `max_auger_electrons` is the largest `a`. The probabilities of the higher numbers go to it. The default
-of `2` is the `NT_MAX_AUGER_ELECTRONS` of ARTIS. In an ionisation balance, an ionisation that passes the
-top stage of the chain ends in the top stage, as in ARTIS. Its channel keeps its `n_ejected`, so
-`get_ionisation_ratecoeff()` gives the same value for each `n_ejected` as with fixed populations. A shell that uses the Lotz formula has no
-Auger data.
+of `2` is the `NT_MAX_AUGER_ELECTRONS` of ARTIS. A shell that uses the Lotz formula has no Auger data.
+
+In an ionisation balance, an ionisation that goes above the top stage of the chain puts its ion in the
+top stage, as in ARTIS. The channel keeps its `n_ejected`. Thus `get_ionisation_ratecoeff()` gives the
+same value for each `n_ejected` as with fixed populations.
 
 <!-- test -->
 ```python

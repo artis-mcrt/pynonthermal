@@ -104,10 +104,10 @@ BALANCE_SEED_STAGE_RATIO: float = 1e-2
 # gives no unit matrices.
 BALANCE_STAGE_MATRIX_MAX_BYTES: int = 512 * 2**20
 
-# The top stage has no stage to ionise into. Its ionisation still removes energy from the electrons.
-# Warn when events from this stage exceed this fraction of all ionisation events of the element.
-# The ratio indicates a possible error from the chain limit. It does not estimate the omitted population.
-# That population also depends on the recombination coefficients of the omitted stages.
+# The chain has no stage above its top stage. An ionisation that goes above the top stage still removes
+# energy from the electrons. Warn when these events are more than this fraction of all ionisation events
+# of the element. The fraction shows a possible error from the top of the chain. It does not estimate the
+# population above the chain. That population also depends on the recombination coefficients above the chain.
 BALANCE_TOP_STAGE_LEAK_WARN_FRACTION: float = 0.01
 
 # The plausible range of a recombination rate coefficient [cm^3 s^-1] of an atomic ion. The published
@@ -564,10 +564,9 @@ class SpencerFanoSolver:
           coefficient, and the ionisation balance of add_element() sends the ions to that stage.
 
         max_auger_electrons is the largest a, and the probabilities of the higher numbers go to it.
-        The default of 2 is the NT_MAX_AUGER_ELECTRONS of ARTIS. In an ionisation balance, an ionisation
-        that passes the top stage of the chain keeps its n_ejected, and its ion ends in the top stage.
-        The option has no effect on a channel of
-        add_ionisation_channel().
+        The default of 2 is the NT_MAX_AUGER_ELECTRONS of ARTIS. In an ionisation balance, an
+        ionisation that goes above the top stage of the chain puts its ion in the top stage. The
+        channel keeps its n_ejected. The option has no effect on a channel of add_ionisation_channel().
 
         Every method takes Z and ion_stage as integers, with ion_stage from 1 to Z + 1.
         """
@@ -1051,11 +1050,10 @@ class SpencerFanoSolver:
         # so a caller can build the channels of every stage before it stores the first one. An ion
         # without a row in the cross-section table raises, so an element skips its bare nucleus
         # before it calls this method.
-        # A channel of a balanced element keeps the electron count of its Auger data, also where the
-        # ionisation passes the top stage of the chain. The balance applies the limit of the chain
-        # when it moves the ions (see _balanced_cut_coeffs()). With the limit in the channels, the
-        # rate coefficient for each n_ejected was different from that of the same ions with fixed
-        # populations.
+        # Each channel keeps the n_ejected of its Auger data, also for a balanced element. The balance
+        # puts the ion of an ionisation above the top stage into the top stage (see
+        # _balanced_cut_coeffs()). Do not put a limit on n_ejected here. A limit changes the rate
+        # coefficient for each n_ejected.
         channels = pynonthermal.collion.get_ion_ionisation_channels(
             self.dfcollion,
             Z,
@@ -2322,12 +2320,12 @@ class SpencerFanoSolver:
             n_ejected > 1 (see add_ionisation_channel()) jumps over stages, and then the balance
             holds for the flux across each cut between adjacent stages (see
             pynonthermal.ionbalance). The chain of stages runs from one below the lowest key to the
-            highest key, and solve() iterates it. The top stage is a sink: its ionisation is an
-            energy loss in the matrix, but the ions that it makes have no stage to go to. Extend the
-            chain to a stage whose ionisation is negligible, or solve() warns. A coefficient outside
-            the plausible range of an atomic ion raises a warning. Thermal collisional ionisation,
-            photoionisation, and charge exchange are not included, so these populations depend on the
-            deposition rate density.
+            highest key, and solve() iterates it. The chain has no stage above its top stage. An
+            ionisation that goes above the top stage is an energy loss in the matrix, and its ion goes
+            to the top stage. Extend the chain until few ionisations go above the top stage, or
+            solve() warns. A coefficient outside the plausible range of an atomic ion raises a
+            warning. Thermal collisional ionisation, photoionisation, and charge exchange are not
+            included, so these populations depend on the deposition rate density.
 
         Every stage gets the built-in ionisation channels, unless builtin_channels is False: then
         add the channels of each stage yourself with add_ionisation() or add_ionisation_channel()
@@ -3105,9 +3103,9 @@ class SpencerFanoSolver:
         # the cut coefficients C_{j,i} [cm^-3] of pynonthermal.ionbalance.get_ion_fractions_cuts() at
         # the deposition rate density of the solution. The index of a stage in the chain is its
         # offset from the lowest stage. Cut j lies between the stages of index j and j + 1, and an
-        # ionisation of stage i with n_ejected > j - i crosses it. The balance has no stage above the
-        # top of the chain. An ionisation that passes the top stage crosses each cut above its stage
-        # and no other cut, so its ion ends in the top stage, as in ARTIS.
+        # ionisation of stage i with n_ejected > j - i crosses it. The chain has no cut above the top
+        # stage. Thus an ionisation that goes above the top stage puts its ion in the top stage, as in
+        # ARTIS.
         deposition = self.deposition_ev_per_s_per_cm3
         stages = element.ion_stages
         cuts = []
@@ -3142,9 +3140,10 @@ class SpencerFanoSolver:
         }
 
     def _warn_top_stage_leak(self, element: _BalancedElement) -> None:
-        # The chain has no stage above its top stage. An ionisation of the top stage, or one from a lower
-        # stage that passes the top stage, leaves the chain. The rate of these events must be small
-        # compared with the total ionisation rate of the element (see BALANCE_TOP_STAGE_LEAK_WARN_FRACTION).
+        # The chain has no stage above its top stage. Each ionisation of the top stage leaves the chain.
+        # An ionisation of a lower stage that goes above the top stage also leaves the chain. The rate
+        # of these events must be small compared with the total ionisation rate of the element (see
+        # BALANCE_TOP_STAGE_LEAK_WARN_FRACTION).
         Z = element.Z
         top = element.ion_stages[-1]
         # the balance already holds the rate coefficient per unit deposition of every stage below
@@ -3152,16 +3151,16 @@ class SpencerFanoSolver:
         assert element.ratecoeffs_per_deposition is not None
         deposition = self.deposition_ev_per_s_per_cm3
         rate_total = 0.0
-        rate_leaving = 0.0
+        rate_lower_leaving = 0.0
         for ion_stage in element.ion_stages[:-1]:
             for n_ejected, ratecoeff in element.ratecoeffs_per_deposition[ion_stage].items():
                 rate = self.ionpopdict[(Z, ion_stage)] * ratecoeff * deposition
                 rate_total += rate
                 if ion_stage + n_ejected > top:
-                    rate_leaving += rate
+                    rate_lower_leaving += rate
         rate_top = self.ionpopdict[(Z, top)] * self._calculate_ionisation_ratecoeff(Z, top)
         rate_total += rate_top
-        rate_leaving += rate_top
+        rate_leaving = rate_top + rate_lower_leaving
         if rate_leaving > BALANCE_TOP_STAGE_LEAK_WARN_FRACTION * rate_total:
             # each channel must end in a stage of the longer chain
             stage_needed = max(
@@ -3173,9 +3172,9 @@ class SpencerFanoSolver:
                 ),
             )
             _warn(
-                f"the rate of the ionisations that leave the chain above the top stage {top} of Z={Z} is"
-                f" {rate_leaving:.2e} /s/cm3. The ionisations of the top stage give {rate_top:.2e} /s/cm3 of that"
-                " rate, and the ionisations from lower stages that pass the top stage give the remainder."
+                f"the ionisations that go above the top stage {top} of Z={Z} have a rate of {rate_leaving:.2e}"
+                f" /s/cm3. The ionisations of the top stage give {rate_top:.2e} /s/cm3. The ionisations of the"
+                f" lower stages give {rate_lower_leaving:.2e} /s/cm3."
                 f" The total ionisation rate of the element is {rate_total:.2e} /s/cm3."
                 f" Thus {rate_leaving / rate_total:.1%} of the ionisation events of the element leave the chain."
                 f" Extend the chain with recombination rate coefficients up to ion stage {stage_needed}."
