@@ -1915,7 +1915,10 @@ class SpencerFanoSolver:
         # ionisation rates or spectra, but it was a source of error that led to energy fractions not adding up to 100%.
 
         epsilon_uppers = np.minimum((self.engrid + ionpot_ev) / 2, self.engrid)
-        int_eps_uppers = np.arctan((epsilon_uppers - ionpot_ev) / J)
+        # The arctan of the upper limit comes from the difference of the energies, as atan_epsilon does. For a
+        # potential one rounding step below a grid point, the sum rounded to that grid point. The limit was then
+        # two times too large, and the energy fractions did not sum to one.
+        int_eps_uppers = np.arctan(np.minimum(0.5 * (self.engrid - ionpot_ev), self.engrid - ionpot_ev) / J)
 
         def atan_integral(epsilon: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
             # the integral from ionpot_ev to epsilon of atan[(x - ionpot_ev) / J] dx. It is zero for an
@@ -2126,8 +2129,8 @@ class SpencerFanoSolver:
         ionpot_ev:
             the ionisation potential of the channel in eV, or the excitation energy of the
             autoionising level of an autoionisation channel. It must be between emin_ev and emax_ev.
-            The cross section must be zero at and below it. An autoionisation channel keeps its
-            value at that energy.
+            A direct ionisation must have it below emax_ev. The cross section must be zero at and
+            below it. An autoionisation channel keeps its value at that energy.
         xs_vec:
             the cross sections in cm^2, either as a function of an array of energies [eV] or as an
             array at every energy of the SpencerFanoSolver.engrid_mid array (the middle of each grid
@@ -2221,11 +2224,14 @@ class SpencerFanoSolver:
             # a Python float, because the matrix fill multiplies by it
             n_ion = float(n_ion)
 
-        if ionpot_ev > self.engrid[-1]:
+        # A direct ionisation needs an electron above ionpot_ev, so it is also inert at the top of the grid.
+        # An autoionisation channel keeps its value at its threshold, as an excitation does.
+        if ionpot_ev > self.engrid[-1] or (ionpot_ev == self.engrid[-1] and not autoionisation):
             # the matrix fill would write nothing and the channel would be inert. The equivalent
             # excitation check is in _check_epsilon_trans().
+            position = "above" if ionpot_ev > self.engrid[-1] else "at"
             msg = (
-                f"ionpot_ev ({ionpot_ev} eV) is above the top of the energy grid"
+                f"ionpot_ev ({ionpot_ev} eV) is {position} the top of the energy grid"
                 f" ({self.engrid[-1]} eV), so no electron the solver represents can ionise this channel"
             )
             raise ValueError(msg)
@@ -3336,11 +3342,11 @@ class SpencerFanoSolver:
                     )
                     arr_e_p = energy_ev + arr_epsilon
                     # every node here lies between grid points, so y is interpolated (see
-                    # _get_y_weighted_by_xs()) and the cross section evaluated directly, the latter because
+                    # _get_y_of_direct_channel()) and the cross section evaluated directly, the latter because
                     # it rises steeply from zero just above the ionisation threshold that starts this integral
                     N_e_ion += self._integrate_shell_secondaries(
                         arr_e_p=arr_e_p,
-                        arr_y=self._get_y_weighted_by_xs(channel.xs_grid, arr_e_p),
+                        arr_y=self._get_y_of_direct_channel(channel, arr_e_p),
                         arr_xs=channel.evaluate_xs(arr_e_p),
                         e_s=arr_epsilon - ionpot_ev,
                         ionpot_ev=ionpot_ev,
@@ -3369,7 +3375,7 @@ class SpencerFanoSolver:
                     )
                     N_e_ion += self._integrate_shell_secondaries(
                         arr_e_p=arr_e_p_low,
-                        arr_y=self._get_y_weighted_by_xs(channel.xs_grid, arr_e_p_low),
+                        arr_y=self._get_y_of_direct_channel(channel, arr_e_p_low),
                         arr_xs=channel.evaluate_xs(arr_e_p_low),
                         e_s=energy_ev,
                         ionpot_ev=ionpot_ev,
@@ -3398,6 +3404,22 @@ class SpencerFanoSolver:
         # source term not here because it should be zero at the low end anyway
 
         return float(N_e)
+
+    def _get_y_of_direct_channel(
+        self, channel: IonisationChannel, arr_en_ev: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        # y of the primaries of a direct ionisation at energies between the grid points. The matrix gives the
+        # ionisations of the active part, from ionpot_ev to the first grid point above it, to the column of
+        # that grid point (see IonisationChannel.xs_grid). Thus N(E) uses y of that column in the active part.
+        # xs_grid is zero below the middle of the interval that contains ionpot_ev, so the weight of
+        # _get_y_weighted_by_xs() gave y = 0 there. N(E) then did not have a part of these ionisations.
+        arr_y = self._get_y_weighted_by_xs(channel.xs_grid, arr_en_ev)
+        # the same column as in IonisationChannel.from_xs()
+        first_column = int(np.count_nonzero(self.engrid <= channel.ionpot_ev))
+        if 0 < first_column < len(self.engrid):
+            active = (arr_en_ev > channel.ionpot_ev) & (arr_en_ev < self.engrid[first_column])
+            arr_y = np.where(active, self.yvec[first_column], arr_y)
+        return arr_y
 
     def _get_y_weighted_by_xs(
         self, xs_grid: npt.NDArray[np.float64], arr_en_ev: npt.NDArray[np.float64]
@@ -3453,7 +3475,8 @@ class SpencerFanoSolver:
         ionpot_ev = channel.ionpot_ev
         J = channel.J_ev
         epsilon_uppers = np.minimum((self.engrid + ionpot_ev) / 2, self.engrid)
-        atan_uppers = np.arctan((epsilon_uppers - ionpot_ev) / J)
+        # from the difference of the energies, as int_eps_uppers in _build_channel_fill()
+        atan_uppers = np.arctan(np.minimum(0.5 * (self.engrid - ionpot_ev), self.engrid - ionpot_ev) / J)
 
         def atan_integral(epsilon: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
             # the integral from ionpot_ev to epsilon of the atan function, which keeps its value at the
