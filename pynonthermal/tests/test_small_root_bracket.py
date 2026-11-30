@@ -29,6 +29,13 @@ def test_subnormal_root_keeps_its_error(root: float) -> None:
         pynonthermal.ionbalance.solve_charge_neutral_n_e(0.0, lambda _n_e: root, 0.0, 1e-270)
 
 
+def test_subnormal_first_trial_brackets_a_subnormal_root() -> None:
+    # The first lower trial 1e-250 * 1e-60 is the subnormal 1e-310, and main gave the root 1e-309. A first
+    # trial of the smallest normal double was above the root, and the function raised an error.
+    n_e = pynonthermal.ionbalance.solve_charge_neutral_n_e(0.0, lambda _n_e: 1e-309, 0.0, 1e-250)
+    assert math.isclose(n_e, 1e-309, rel_tol=1e-9)
+
+
 def test_no_charge_keeps_its_error() -> None:
     with pytest.raises(ValueError, match="free electron density is zero"):
         pynonthermal.ionbalance.solve_charge_neutral_n_e(0.0, lambda _n_e: 0.0, 0.0, 1e-270)

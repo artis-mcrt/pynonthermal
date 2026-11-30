@@ -289,10 +289,13 @@ def solve_charge_neutral_n_e(
         # As n_e falls, the charge density tends to a positive constant
         # (every population that can be ionised is), so the residual turns positive at a small enough
         # n_e unless the charge density is zero everywhere. For a very small n_e_upper the product
-        # underflows to zero, so the first trial is then the smallest normal double. The subnormal
-        # doubles below it have less precision, and the bisection in ln(n_e) cannot select one of
-        # them. Thus a root below the smallest normal double still raises the error below.
-        n_e_lower = max(n_e_upper * _N_E_LOWER_BRACKET_FRACTION, sys.float_info.min)
+        # underflows to zero, and the first trial is then the smallest normal double. A root below that
+        # double then raises the error below, because the bisection in ln(n_e) cannot select one of the
+        # subnormal doubles near zero. A subnormal product stays the first trial, because it can bracket
+        # a subnormal root.
+        n_e_lower = n_e_upper * _N_E_LOWER_BRACKET_FRACTION
+        if n_e_lower == 0.0:
+            n_e_lower = sys.float_info.min
         while True:
             # the check runs before the charge density, which needs a positive n_e. A later trial
             # can underflow for a very small n_e_upper.
