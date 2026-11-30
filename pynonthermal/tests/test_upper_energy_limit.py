@@ -31,8 +31,9 @@ def test_cross_section_above_emax_gives_no_ionisation() -> None:
 
 @pytest.mark.parametrize("npts", [2, 3, 101, 200])
 def test_source_ends_at_emax(npts: int) -> None:
-    # The source is in the intervals below emax_ev, so the mean energy of a source electron is below
-    # emax_ev, and the solution is zero in the column that starts at emax_ev.
+    # The source is in the intervals below emax_ev, so the solution is zero in the column that starts at
+    # emax_ev. E_init_ev uses the upper limit of each interval of the source. Thus E_init_ev is equal to
+    # emax_ev for a source in one interval (2 and 3 points), and less than emax_ev for more intervals.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=npts)
     sf.add_ionisation(8, 1, 1e6)
     sf.override_n_e(1e5)
