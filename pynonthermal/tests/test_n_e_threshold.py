@@ -33,5 +33,5 @@ def test_n_e_interpolates_the_product_across_a_threshold(autoionisation: bool) -
     # a 9601-point grid gives 3.009e5, and the 801-point grid is 1.1 % below that value
     assert n_e_fine == pytest.approx(3.009e5, rel=0.02)
     assert n_e_finer == pytest.approx(n_e_fine, rel=2e-3)
-    # the threshold is inside one interval of the coarse grid, so the grid error there is of first order
+    # on the coarse grid, 10.1 eV is between the threshold and the next middle energy, so N(E) is too small
     assert 0.4 * n_e_finer < n_e_coarse < 1.2 * n_e_finer

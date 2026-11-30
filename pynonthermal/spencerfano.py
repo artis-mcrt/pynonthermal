@@ -3240,10 +3240,11 @@ class SpencerFanoSolver:
 
         For an excitation or an autoionisation, the method interpolates the product of y and the cross
         section between the middle energies (engrid_mid). The cross section of the grid is zero at
-        each middle energy below the threshold. N(E) thus has a grid error of first order for an
-        electron that comes from an energy between the threshold and the next middle energy. If the
-        cross section is finite at the threshold, N(E) is too small there. This applies only to an
-        energy_ev smaller than one grid interval. A larger npts decreases the error.
+        each middle energy below the threshold. If the cross section is finite at the threshold, its
+        term in N(E) is thus too small for some values of E. For these values, E plus the energy loss is
+        between the threshold and the next middle energy. A larger npts makes this range smaller, but the
+        error of the term in the range can stay almost 100 %. If the threshold is the energy loss, each E
+        of the range is smaller than the width of one grid interval.
         """
         # both this method and calculate_frac_heating() read yvec, which exists only after solve()
         self._require_solved()
