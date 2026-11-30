@@ -50,11 +50,22 @@ def test_balance_keeps_the_error_for_a_solution_above_the_density_limit() -> Non
 
 def test_balance_reports_the_density_limit_after_the_last_iteration(monkeypatch: pytest.MonkeyPatch) -> None:
     # The reduced steps have no limit of their own. If the last iteration of the balance still took a reduced
-    # step, the error names the density limit, and it is not the error of a balance that did not converge.
+    # step, the error names the density limit. It does not give the largest change of a rate coefficient.
     monkeypatch.setattr(pynonthermal.spencerfano, "BALANCE_MAXITER", 5)
     sf = _get_dense_hydrogen()
-    with pytest.raises(ValueError, match=r"found no free electron density below 6\.7211e\+16 cm\^-3 in 5 iterations"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"did not converge in 5 iterations: the trial step of the last iteration gave a free electron density"
+            r" at or above 6\.7211e\+16 cm\^-3\."
+        ),
+    ) as excinfo:
         sf.solve(deposition_ev_per_s_per_cm3=1e26)
+    # the balance does not know if the solution is above the limit or very near the limit and below it
+    assert "The solution can be at the limit or above it, or it can be very near the limit and below it." in str(
+        excinfo.value
+    )
+    assert "largest relative change" not in str(excinfo.value)
     assert sf.balance_iterations == 5
 
 

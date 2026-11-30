@@ -3162,15 +3162,16 @@ class SpencerFanoSolver:
         else:
             if step < 1.0:
                 # Each reduced step moves the density one half of the distance to the limit. The trial step
-                # of the last iteration was still not below the limit, so the solution is at the limit or
-                # above it.
+                # of the last iteration was still not below the limit. The solution can be at the limit or
+                # above it. A solution very near the limit and below it can also use all the iterations.
                 msg = (
-                    f"the ionisation balance found no free electron density below {n_e_limit:.4e} cm^-3 in"
-                    f" {BALANCE_MAXITER} iterations. That density is the limit of the free-electron loss function"
-                    f" at emin_ev ({self.engrid[0]} eV), where the Coulomb logarithm is zero. The solution is at"
-                    " the limit or above it. Raise emin_ev for a denser plasma. A solver with an earlier solution"
-                    " returns to it. Else the populations of the last iteration stay in ionpopdict, and they"
-                    " are not a solution."
+                    f"the ionisation balance did not converge in {BALANCE_MAXITER} iterations: the trial step of the"
+                    f" last iteration gave a free electron density at or above {n_e_limit:.4e} cm^-3. That density"
+                    f" is the limit of the free-electron loss function at emin_ev ({self.engrid[0]} eV), where the"
+                    " Coulomb logarithm is zero. The solution can be at the limit or above it, or it can be very"
+                    " near the limit and below it. Raise emin_ev for a denser plasma. A solver with an earlier"
+                    " solution returns to it. Else the populations of the last iteration stay in ionpopdict, and"
+                    " they are not a solution."
                 )
                 raise ValueError(msg)
             msg = (
