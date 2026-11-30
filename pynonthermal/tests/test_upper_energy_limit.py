@@ -11,11 +11,12 @@ import pynonthermal
 
 def test_cross_section_above_emax_gives_no_ionisation() -> None:
     # The middle of the last column is at 100.495 eV, above the emax_ev of 100 eV. With a source in that
-    # column, a channel with a cross section only above 100 eV had an ionisation fraction of 0.25022.
+    # column, a channel with a cross section only above 100 eV had an ionisation fraction of 0.24546.
+    # The potential of 98 eV is below the start of the last interval (99.01 eV), so the solver accepts it.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=101)
     # a function, so that the cross section is zero up to 100 eV also between the middles of the grid intervals
     sf.add_ionisation_channel(
-        8, 1, 1e10, 99.9, lambda energies_ev: np.where(energies_ev > 100.0, 1e-16, 0.0), channelkey="above"
+        8, 1, 1e10, 98.0, lambda energies_ev: np.where(energies_ev > 100.0, 1e-16, 0.0), channelkey="above"
     )
     sf.override_n_e(1e5)
     sf.solve(deposition_ev_per_s_per_cm3=1e5)
@@ -27,6 +28,30 @@ def test_cross_section_above_emax_gives_no_ionisation() -> None:
     assert sf.get_frac_ionisation_ion(8, 1) == 0.0
     assert math.isclose(sf.get_frac_heating(), 1.0, rel_tol=1e-12)
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
+
+
+@pytest.mark.parametrize("ionpot_ev", [100.0, 100.5, 100.99])
+def test_direct_ionisation_in_the_last_interval_is_rejected(ionpot_ev: float) -> None:
+    # The last interval is from 100 eV to 101 eV. Its column has no cross section, and the column above it
+    # has no electrons. Thus the channel cannot ionise. Before the check, its ionisation fraction was zero
+    # with no error. On a grid of 1601 points, the fraction is 0.013 for a potential of 100.5 eV.
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=101, npts=101)
+    with pytest.raises(ValueError, match=r"in the last interval of the energy grid \(100\.0 to 101\.0 eV\)"):
+        sf.add_ionisation_channel(
+            8, 1, 1e8, ionpot_ev, lambda energies_ev: np.where(energies_ev > ionpot_ev, 1e-16, 0.0)
+        )
+    assert not sf._ionisation_channels
+
+    # a potential below the start of the last interval ionises
+    sf.add_ionisation_channel(8, 1, 1e8, 99.99, lambda energies_ev: np.where(energies_ev > 99.99, 1e-16, 0.0))
+    # an autoionisation channel has no such check, because it uses the values at the middles, as an excitation
+    sf.add_ionisation_channel(
+        8, 2, 1e8, ionpot_ev, lambda energies_ev: np.where(energies_ev >= ionpot_ev, 1e-16, 0.0), autoionisation=True
+    )
+    sf.override_n_e(1e6)
+    sf.solve(deposition_ev_per_s_per_cm3=1e5)
+    assert sf.get_frac_ionisation_ion(8, 1) > 0.0
+    assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-9)
 
 
 @pytest.mark.parametrize("npts", [2, 3, 101, 200])

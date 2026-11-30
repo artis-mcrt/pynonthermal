@@ -2198,6 +2198,11 @@ class SpencerFanoSolver:
         ionisation fraction counts ionpot_ev - auger_electron_energy_ev per ionisation. The Auger
         electrons return the rest to the electrons of the plasma.
 
+        A direct ionisation must have ionpot_ev below the start of the last grid interval, engrid[-2]. The
+        column of the interval that contains the potential has no cross section, and no electron is above
+        emax_ev. Thus a potential in the last interval gives a ValueError. A built-in shell of add_ionisation()
+        in that interval has no ionisation and no error, as a built-in shell above emax_ev.
+
         The option use_km1993_auger of the solver has no effect on a channel of this method. With
         that option, a built-in subshell with Auger data already holds its Auger decay. Do not add a
         channel here for the Auger decay of the same subshell. If you do, the solver counts those
@@ -2222,6 +2227,19 @@ class SpencerFanoSolver:
             msg = (
                 f"ionpot_ev ({ionpot_ev} eV) is above the top of the energy grid"
                 f" ({self.engrid[-1]} eV), so no electron the solver represents can ionise this channel"
+            )
+            raise ValueError(msg)
+
+        if not autoionisation and self.engrid[-2] <= ionpot_ev <= self.engrid[-1]:
+            # A direct ionisation has no cross section in the column of the interval that contains ionpot_ev, or
+            # that starts at it (see IonisationChannel.from_xs()). For a potential in the last interval, only the
+            # column above emax_ev can have a cross section. That column has no electrons (see sourcevec in
+            # __init__()), so the channel would be inert, as a channel above the top of the grid.
+            msg = (
+                f"ionpot_ev ({ionpot_ev} eV) of a direct ionisation is in the last interval of the energy grid"
+                f" ({self.engrid[-2]} to {self.engrid[-1]} eV). That interval has no cross section, and no electron"
+                " is above the top of the grid, so no electron can ionise this channel. Use a grid with ionpot_ev"
+                " below the start of its last interval, for example a grid with more points."
             )
             raise ValueError(msg)
 
