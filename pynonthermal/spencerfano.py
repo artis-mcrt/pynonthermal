@@ -367,6 +367,9 @@ NPTS_SUBGRID_PER_J: int = 32
 # how many whole bins of the grid above the lower limit of equation 11's secondary-electron integral (the
 # one from 2E + I) get the sub-grid treatment. The integrand is steepest at that limit and smooth a
 # few J above it.
+# The value must be at least 2. The part of the integral on the grid reads xs_grid as the cross section at
+# engrid_mid. The first column of a direct ionisation also holds the term of its active part (see
+# IonisationChannel.xs_grid). With 2 or more, the part on the grid starts above that column.
 NCELLS_SECOND_INTEGRAL_SUBGRID: int = 2
 
 
@@ -2131,14 +2134,15 @@ class SpencerFanoSolver:
             interval). The solver keeps a read-only copy of an array, so a later write to your own
             array cannot change it. calculate_N_e() needs the cross section between these energies
             just above the ionisation potential: it calls a function there, and interpolates an array.
-            An autoionisation channel uses only the values of the array, as add_excitation() does. A
-            direct ionisation starts at the first point of engrid above ionpot_ev. The column of that
-            point also gets the cross section of the part above ionpot_ev of the grid interval that
-            contains ionpot_ev. The solver calls a function at 16 energies in that part, and it
-            interpolates an array there. A value that is not finite, or that is below zero, gives an
-            error at this call. A feature of the cross section that is narrower than the distance
-            between two of these energies needs a finer grid, as a feature that is narrower than
-            one grid interval does at other energies.
+            An autoionisation channel uses only the values of the array, as add_excitation() does.
+
+            A direct ionisation starts at the first point of engrid above ionpot_ev. The column of that
+            point also gets the cross section of the active part, from ionpot_ev to that point. The
+            solver calls a function at 16 energies in the active part, and it interpolates an array
+            there. A value that is not finite, or that is below zero, gives an error at this call. A
+            feature of the cross section that is narrower than the distance between two of the 16
+            energies needs a finer grid. At other energies, a feature that is narrower than one grid
+            interval also needs a finer grid.
         channelkey:
             any hashable key to identify the channel in the ion. The default is the number of
             channels that the ion already has, or the next integer that no channel uses.
@@ -2254,8 +2258,8 @@ class SpencerFanoSolver:
 
         # every check runs before anything is recorded, so a rejected call leaves the solver
         # unchanged.
-        # A function is kept as it is, so that calculate_N_e() can call it between the grid points
-        # (an autoionisation channel uses only the grid values).
+        # The channel keeps a function as it is, so that from_xs() and calculate_N_e() can call it between
+        # the grid points. An autoionisation channel uses only the grid values.
         channel = (
             IonisationChannel.from_xs(
                 # the channel takes the cross section at the middle of each interval of this grid
@@ -4079,7 +4083,8 @@ class SpencerFanoSolver:
         This is the share of the deposited energy that goes to ionisation per unit electron energy.
         Only the energy that the ion keeps counts, so the energy of an Auger electron is not part of
         it. The sum of the array times deltaen is get_frac_ionisation_tot(). plot_channels() draws E
-        times this array.
+        times this array. The first column of a direct ionisation also holds the ionisation from the
+        potential to the grid point of that column (see IonisationChannel.xs_grid).
         """
         self._require_solved()
         part_integrand = np.zeros(len(self.engrid))

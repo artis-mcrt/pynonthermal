@@ -1,6 +1,7 @@
 """Check the grid interval that contains the potential of a direct ionisation channel."""
 
 import math
+import typing as t
 
 import numpy as np
 import numpy.typing as npt
@@ -57,7 +58,7 @@ def test_electrons_below_the_potential_do_not_ionise() -> None:
     # One grid interval of 15.6 eV holds the potential of 13.6 eV of neutral oxygen, and the gas has almost
     # no free electrons. The cross section of the active part is in the first column above the potential,
     # which holds only electrons that can ionise. With that cross section in the column of the interval of
-    # the potential, the electrons below the potential also ionised, and the heating fraction was 0.002.
+    # the potential, the electrons below the potential also ionised. The heating fraction was then 0.002.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=16000, npts=1024)
     sf.add_ionisation(8, 1, 1e8)
     sf.override_n_e(1e3)
@@ -95,13 +96,21 @@ def test_array_cross_section_in_the_threshold_interval() -> None:
         u = np.maximum(energies_ev / 35.4, 1.0)
         return 1e-16 * np.log(u) / u
 
+    xs_first_column = []
     results = []
     for use_array in (False, True):
         sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=3000, npts=300)
         sf.add_ionisation_channel(8, 2, 1e8, 35.4, xs(sf.engrid_mid) if use_array else xs)
+        first_column = int(np.flatnonzero(sf.engrid > 35.4)[0])
+        xs_first_column.append(sf._ionisation_channels[8, 2][0].xs_grid[first_column])
+        # the term of the active part adds 19 % to the value at the middle of the interval
+        assert xs_first_column[-1] > 1.1 * xs(sf.engrid_mid[first_column : first_column + 1])[0]
         sf.solve(deposition_ev_per_s_per_cm3=1e5)
         assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
         results.append(sf.get_frac_ionisation_tot())
+    # The array and the function agree to 2.3 % in the first column. The ionisation fractions agree better,
+    # because the term is a small part of the ionisation.
+    assert math.isclose(xs_first_column[1], xs_first_column[0], rel_tol=5e-2)
     assert results[1] == pytest.approx(results[0], rel=5e-3)
 
 
@@ -116,9 +125,34 @@ def test_array_cross_section_with_the_potential_at_emin() -> None:
     assert math.isclose(channel.xs_grid[1], 2e-16, rel_tol=1e-12)
     assert np.array_equal(channel.xs_grid[2:], np.full(99, 1e-16))
     assert channel.evaluate_xs(np.array([0.9, 1.0, 1.2, 1.5]))[1:].tolist() == [0.0, 1e-16, 1e-16]
+    # The arrays of the function are read-only. Thus a write cannot change the function after the checks.
+    xs = channel.xs
+    assert isinstance(xs, pynonthermal.collion._GridXs)
+    assert not xs.arr_enev.flags.writeable
+    assert not xs.xs_grid.flags.writeable
     sf.override_n_e(1e6)
     sf.solve(deposition_ev_per_s_per_cm3=1e5)
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
+
+
+def test_float32_grid_gives_the_term_to_the_first_column_above_the_potential() -> None:
+    # In float32, the potential is equal to grid point j. In float64, it is below that grid point. The cross
+    # section is zero in column j, so the term must go to column j + 1.
+    grid32 = np.float32(1.0) + np.arange(1001, dtype=np.float32) * np.float32(0.019)
+    j = int(np.argmin(np.abs(grid32 - 10.2)))
+    ionpot_ev = float(grid32[j]) - 0.25 * (float(grid32[j]) - float(np.nextafter(grid32[j], np.float32(0.0))))
+    assert np.float32(ionpot_ev) == grid32[j]
+    assert float(grid32[j]) > ionpot_ev
+
+    def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        return np.where(energies_ev > ionpot_ev, 1e-16, 0.0)
+
+    channel = pynonthermal.IonisationChannel.from_xs(
+        t.cast("npt.NDArray[np.float64]", grid32), 8, 1, ionpot_ev, xs, "float32"
+    )
+    assert channel.xs_grid[j] == 0.0
+    # the cross section at the middle of the interval, and the term of the active part of one grid interval
+    assert math.isclose(channel.xs_grid[j + 1], 2e-16, rel_tol=1e-3)
 
 
 def test_potential_at_emax_has_no_column_above_it() -> None:

@@ -110,7 +110,8 @@ sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=16000.0, npts=4096)
   `npts`, compare the fractions with those of a finer grid. The sum of the fractions (`get_frac_sum()`)
   is one to rounding on each grid, also on a grid that is too coarse, so it does not show convergence.
   Each grid point `sf.engrid[j]` starts a grid interval of the width `sf.deltaen`. The solver takes the
-  loss function and each cross section of the interval at its middle, `sf.engrid_mid[j]`.
+  loss function and each cross section of the interval at its middle, `sf.engrid_mid[j]`. For a
+  direct ionisation, the solver also integrates the cross section from the potential to the next grid point.
 - `verbose`: print the setup, each added ionisation channel, and a per-ion, per-shell breakdown.
 - `use_ar1985`: use the original Arnaud and Rothenflug (1985, A&AS, 60, 425–457) ionisation cross sections
   (see [Cross-section datasets](#cross-section-datasets)).
@@ -613,13 +614,13 @@ with pynonthermal.SpencerFanoSolver() as sf:
 A direct ionisation starts at the first grid point above its potential. The grid interval that contains
 the potential is active only above the potential, and its column also holds electrons that cannot ionise.
 Thus the solver gives the cross section of that active part to the column of the first grid point above
-the potential. It integrates the cross section from the potential to that grid point with 16 values, so a
-cross section that starts inside an interval has its ionisation on each grid.
+the potential. It integrates the cross section from the potential to that grid point with 16 values.
+Thus a cross section that starts inside a grid interval gives ionisation on each grid.
+
 `sf.calculate_N_e()` also integrates over a domain just above the ionisation potential that is narrower
-than one bin of the grid. A cross section given as a function is called at these energies; an array can
-only be interpolated, so resolve that region with `npts` if it matters for your ion. Apart from the
-range from the potential to the first grid point above it, the energy fractions use only the values at
-the middles of the grid intervals.
+than one grid interval. The solver calls a function at these energies, and it interpolates an array. If
+that domain is important for your ion, use `npts` to resolve it. Outside the active part, the energy
+fractions use only the values at the middles of the grid intervals.
 An [autoionisation channel](#excitation-autoionisation) uses only the values on the grid, as
 `add_excitation()` does.
 
