@@ -3242,9 +3242,9 @@ class SpencerFanoSolver:
         the energy of those electrons at or below emin_ev in a different term.
 
         For an energy below 1e-6 emin_ev, the ionisation terms of N(E) are those at 1e-6 emin_ev, or at
-        1e-11 emax_ev if that energy is larger. Thus N(0) is the limit from positive energies. That limit
-        is finite if each cross section goes to zero at its ionisation potential, as the built-in cross
-        sections do.
+        1e-11 emax_ev if that energy is larger. Thus N(0) is approximately equal to the limit from positive
+        energies. That limit is finite if each cross section goes to zero at its ionisation potential, as
+        the built-in cross sections do.
 
         calculate_frac_heating() does not call this method. It adds an energy for the electrons that
         appear below emin_ev, and that energy is not the integral of E N(E) from zero to emin_ev. The
@@ -3271,12 +3271,12 @@ class SpencerFanoSolver:
         N_e = 0.0
         e_min = float(self.engrid[0])
         e_max = float(self.engrid[-1])
-        # N(E) at zero energy is its limit from positive energies. At exactly zero, the second ionisation
-        # integral starts at the ionisation potential, where the secondary-electron distribution is singular
-        # and the cross section is zero. The quadrature cannot use that point, and at a very small energy the
-        # sum 2 E + I loses the digits of E. The ionisation integrals change by a relative amount of about
-        # E / E_0 near zero, so their value at this small energy is the limit to about six digits. The
-        # method gave zero at E = 0.
+        # N(E) at zero energy is approximately its limit from positive energies. At exactly zero, the second
+        # ionisation integral starts at the ionisation potential, where the secondary-electron distribution is
+        # singular and the cross section is zero. The quadrature cannot use that point, and at a very small
+        # energy the sum 2 E + I loses the digits of E. At this small energy, an estimate of the relative
+        # difference of N(E) from the limit was at most 2e-8 for grids with O I, O VIII, and Fe II. The method
+        # gave zero at E = 0.
         # The terms of the excitations and of the autoionisation channels have no such point, so they use
         # the energy of the call. With the lowest energy, a band with a threshold near e_max was outside the
         # grid.
