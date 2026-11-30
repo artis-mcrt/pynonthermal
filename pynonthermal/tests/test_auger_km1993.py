@@ -179,8 +179,10 @@ def test_balance_keeps_the_electron_count_of_each_auger_event() -> None:
     recomb_ratecoeffs = {2: 3e-12, 3: 5e-12, 4: 1e-11}
     sf = pynonthermal.SpencerFanoSolver(npts=200, use_km1993_auger=True)
     sf.add_element(Z=26, n_elem=1e5, recomb_ratecoeffs=recomb_ratecoeffs)
+    # The populations balance the mixed rate coefficients of the last iteration. The getters give the
+    # rate coefficients of the final solution, so a tight balance_tol makes the two sets agree.
     with pytest.warns(UserWarning, match="leave the chain") as records:
-        sf.solve(deposition_ev_per_s_per_cm3=1e3)
+        sf.solve(deposition_ev_per_s_per_cm3=1e3, balance_tol=1e-8)
     populations = {ion_stage: sf.ionpopdict[(26, ion_stage)] for ion_stage in (1, 2, 3, 4)}
 
     sf_fixed = pynonthermal.SpencerFanoSolver(npts=200, use_km1993_auger=True)
@@ -222,9 +224,54 @@ def test_balance_keeps_the_electron_count_of_each_auger_event() -> None:
     message = next(str(record.message) for record in records if "leave the chain" in str(record.message))
     assert f"a rate of {rate_top + rate_lower_leaving:.2e} /s/cm3" in message
     assert f"top stage give {rate_top:.2e} /s/cm3" in message
-    assert f"lower stages give {rate_lower_leaving:.2e} /s/cm3" in message
+    assert f"lower stages that go above the top stage give {rate_lower_leaving:.2e} /s/cm3" in message
     # Fe III with three ejected electrons ends in Fe VI
     assert "up to ion stage 6" in message
+
+
+def test_leak_warning_counts_the_lower_stages() -> None:
+    # In this Fe I-V chain, the ionisations of the top stage Fe V are less than 1 % of the ionisations
+    # of the element. With the Auger ionisations of the lower stages that go above Fe V, more than 1 %
+    # of the ionisations leave the chain. Thus only the count of the lower stages gives the warning.
+    sf = pynonthermal.SpencerFanoSolver(npts=200, use_km1993_auger=True)
+    sf.add_element(Z=26, n_elem=1e5, recomb_ratecoeffs={2: 3e-12, 3: 5e-12, 4: 1e-11, 5: 2e-11})
+    with pytest.warns(UserWarning, match="leave the chain") as records:
+        sf.solve(deposition_ev_per_s_per_cm3=5.0, balance_tol=1e-8)
+
+    rates_lower = {
+        (ion_stage, n_ejected): sf.ionpopdict[(26, ion_stage)] * sf.get_ionisation_ratecoeff(26, ion_stage, n_ejected)
+        for ion_stage in (1, 2, 3, 4)
+        for n_ejected in (1, 2, 3)
+    }
+    rate_top = sf.ionpopdict[(26, 5)] * sf.get_ionisation_ratecoeff(26, 5)
+    rate_total = rate_top + sum(rates_lower.values())
+    rate_leaving = rate_top + sum(
+        rate for (ion_stage, n_ejected), rate in rates_lower.items() if ion_stage + n_ejected > 5
+    )
+    warn_fraction = pynonthermal.spencerfano.BALANCE_TOP_STAGE_LEAK_WARN_FRACTION
+    assert rate_top < warn_fraction * rate_total < rate_leaving
+
+    message = next(str(record.message) for record in records if "leave the chain" in str(record.message))
+    assert f"The total ionisation rate of the element is {rate_total:.2e} /s/cm3" in message
+    assert f"Thus {rate_leaving / rate_total:.1%} of the ionisation events" in message
+
+
+def test_leak_advice_from_a_lower_stage() -> None:
+    # add_ionisation() gives the Auger channels of add_element() also to a balanced element without
+    # the built-in channels. The top stage Fe IV gets one custom channel that removes one electron.
+    # Thus only the triple ionisation of Fe III to Fe VI sets the stage that the warning recommends.
+    sf = pynonthermal.SpencerFanoSolver(npts=200, use_km1993_auger=True)
+    sf.add_element(Z=26, n_elem=1e5, recomb_ratecoeffs={2: 3e-12, 3: 5e-12, 4: 1e-11}, builtin_channels=False)
+    for ion_stage in (1, 2, 3):
+        sf.add_ionisation(26, ion_stage, None)
+    assert {channel.n_ejected for channel in sf._ionisation_channels[(26, 3)]} == {1, 2, 3}
+
+    # a made-up cross section with the shape of the Lotz formula, at the ionisation energy of Fe IV
+    ionpot_ev = 54.9
+    u = sf.engrid / ionpot_ev
+    sf.add_ionisation_channel(26, 4, None, ionpot_ev, np.where(u > 1.0, 1e-17 * np.log(u) / u, 0.0))
+    with pytest.warns(UserWarning, match="up to ion stage 6"):
+        sf.solve(deposition_ev_per_s_per_cm3=1e3)
 
 
 def test_auger_option_validation() -> None:

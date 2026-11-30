@@ -360,14 +360,14 @@ Points to note:
 - The chain has no stage above its top stage. These ionisations go above the top stage, and thus
   they leave the chain:
   - each ionisation of the top stage;
-  - each ionisation of a lower stage that removes more electrons than the number of stages above
-    that stage in the chain.
+  - each ionisation of a built-in channel of a lower stage that removes more electrons than the
+    number of stages above that stage in the chain.
 
-  The matrix counts the energy loss of these ionisations. Their ions go to the top stage.
-- The solver gives a warning if more than 1 % of the ionisation events of the element leave the
-  chain. This fraction does not estimate the population above the chain. To remove the warning,
-  extend the chain. If a channel of stage `i` removes `k` electrons, extend the chain to stage
-  `i + k`.
+  The matrix counts the energy loss of these ionisations. Their ions go to the top stage. A channel
+  of `add_ionisation_channel()` for a lower stage must end in a stage of the chain.
+- The solver gives a warning if more than 1 % of the ionisations of the element leave the chain.
+  This fraction does not estimate the population above the chain. To remove the warning, extend the
+  chain. If a channel of stage `i` removes `k` electrons, extend the chain to stage `i + k`.
 - The free electron density comes from charge neutrality, unless `override_n_e()` gives it.
 
 The functions behind the balance are in `pynonthermal.ionbalance`:
