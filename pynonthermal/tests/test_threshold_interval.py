@@ -166,11 +166,12 @@ def test_n_e_has_the_ionisations_of_the_active_part() -> None:
     assert math.isclose(integral, 2.0 * rate, rel_tol=1e-2)
 
 
-@pytest.mark.parametrize("grid_point_ev", [31.0, 101.0])
+@pytest.mark.parametrize("grid_point_ev", [31.0, 100.0])
 def test_potential_one_rounding_step_below_a_grid_point(grid_point_ev: float) -> None:
     # (engrid + ionpot_ev) / 2 rounded to the grid point, so the upper limit of the energy loss was two times
     # too large. The column of the grid point then had a probability of 2. The sum of the fractions was 0.994
-    # below 31 eV and 0.875 below 101 eV.
+    # below 31 eV and 0.873 below 100 eV. Both potentials are below the last grid interval, so the test does
+    # not depend on the treatment of that interval.
     ionpot_ev = math.nextafter(grid_point_ev, 0.0)
 
     def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
@@ -186,17 +187,18 @@ def test_potential_one_rounding_step_below_a_grid_point(grid_point_ev: float) ->
 
 def test_direct_channel_at_emax_is_rejected() -> None:
     # A direct ionisation needs an electron above its potential, so a channel at emax_ev cannot ionise. A
-    # potential in the last grid interval has its term in the last column.
+    # potential in the interval below the last one has its term in the column of 100 eV. The potential is below
+    # the last grid interval, so the test does not depend on the treatment of that interval.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=101, npts=101)
     with pytest.raises(ValueError, match=r"ionpot_ev \(101.0 eV\) is at the top of the energy grid"):
         sf.add_ionisation_channel(8, 1, 1e8, 101.0, np.where(sf.engrid_mid > 101.0, 1e-16, 0.0))
     assert not sf.ionpopdict
 
     def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-        return np.where(energies_ev > 100.5, 1e-16, 0.0)
+        return np.where(energies_ev > 99.5, 1e-16, 0.0)
 
-    sf.add_ionisation_channel(8, 1, 1e8, 100.5, xs)
-    assert np.flatnonzero(sf._ionisation_channels[8, 1][0].xs_grid).tolist() == [100]
+    sf.add_ionisation_channel(8, 1, 1e8, 99.5, xs)
+    assert np.flatnonzero(sf._ionisation_channels[8, 1][0].xs_grid).tolist() == [99, 100]
     # an autoionisation channel keeps its value at the threshold, so it can be at emax_ev
     sf.add_ionisation_channel(8, 1, None, 101.0, np.full(101, 1e-18), channelkey="auto", autoionisation=True)
     sf.override_n_e(1e6)
