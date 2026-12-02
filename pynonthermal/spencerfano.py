@@ -495,7 +495,7 @@ class SpencerFanoSolver:
     ionpopdict: dict[tuple[int, int], float]
     excitationlists: dict[tuple[int, int], dict[t.Any, ExcitationTransition]]
     verbose: bool
-    heating_only_approximation: bool
+    _heating_only_approximation: bool
     _n_e: float | None
     _n_e_override: float | None
     # the override that solve() restores after the deprecated argument of one call, or _OMITTED
@@ -625,7 +625,8 @@ class SpencerFanoSolver:
         self.temperature = None
 
         self.verbose = _check_bool(verbose, "verbose")
-        self.heating_only_approximation = _check_bool(heating_only_approximation, "heating_only_approximation")
+        # read-only after this point, because the storage of sfmatrix depends on the value (see below)
+        self._heating_only_approximation = _check_bool(heating_only_approximation, "heating_only_approximation")
         # Python floats, because np.linspace calculates in the type of its limits. Float16 limits gave a grid with
         # repeated points, and the matrix needs a uniform grid.
         self.engrid = np.linspace(float(emin_ev), float(emax_ev), num=npts, endpoint=True, dtype=float)
@@ -689,8 +690,10 @@ class SpencerFanoSolver:
         # In the heating-only approximation each matrix term is zero, and the equation is diagonal (see
         # _solve_matrix()). The matrix is then a read-only view of one zero with the full shape, so the solver
         # needs only linear storage. At 4096 points a matrix of zeros is 128 mebibytes.
+        # All entries of the view share the one zero. The zero is in an immutable buffer, so numpy refuses to
+        # make the view writeable. A write would otherwise change each entry.
         self.sfmatrix = (
-            np.broadcast_to(np.float64(0.0), (npts, npts))
+            np.broadcast_to(np.frombuffer(bytes(8)), (npts, npts))
             if self.heating_only_approximation
             else np.zeros((npts, npts))
         )
@@ -701,6 +704,11 @@ class SpencerFanoSolver:
     def lotz_a_cm2_ev2(self) -> float:
         """The constant A [cm^2 eV^2] of the Lotz formula of the built-in channels without a fit."""
         return self._lotz_a_cm2_ev2
+
+    @property
+    def heating_only_approximation(self) -> bool:
+        """True if the solver leaves the excitation and ionisation loss terms out of the matrix."""
+        return self._heating_only_approximation
 
     def __enter__(self) -> t.Self:
         """Enter the context manager."""
@@ -852,11 +860,10 @@ class SpencerFanoSolver:
         # transitions. A fill that stopped part-way leaves the matrix and the records out of step. A later update
         # adds only the change of each population, so it cannot correct that.
         npts = len(self.engrid)
-        if self.heating_only_approximation:
-            # no fill writes to the matrix, which is a view of one zero (see __init__)
-            self._sfmatrix_stale = False
-            return
-        self.sfmatrix = np.zeros((npts, npts))
+        if not self.heating_only_approximation:
+            # in the heating-only approximation no fill writes to the matrix, so it stays a view of one zero
+            # (see __init__). The loop of the balanced elements below still sets their records.
+            self.sfmatrix = np.zeros((npts, npts))
         bands: dict[int, tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]] = {}
         for (Z, _), transitions in self.excitationlists.items():
             if Z in self._balanced_elements:
@@ -1791,8 +1798,8 @@ class SpencerFanoSolver:
             # registration and the channel data that the analysis reads. A zero population adds
             # nothing, and a balanced element builds the fill when its population changes.
             # A channel with no cross section on the grid, for example a shell with a potential above
-            # emax_ev, also adds nothing: each term of its fill is zero. The fill of such a shell took as
-            # much time as the fill of an active shell. The channel record stays, so a rate query gives zero.
+            # emax_ev, also adds nothing. Each term of its fill is zero, but the fill took as much time as
+            # the fill of an active shell. The channel record stays, so a rate query gives zero.
             return
         if matrix is None:
             self._sfmatrix_writes += 1

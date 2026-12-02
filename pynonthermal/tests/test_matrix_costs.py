@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import pynonthermal
+from pynonthermal import spencerfano
 from pynonthermal.base import _get_lossvec
 from pynonthermal.spencerfano import LotzApproximationWarning
 from pynonthermal.spencerfano import solve_upper_triangular
@@ -27,6 +28,12 @@ def test_heating_only_solves_the_diagonal_equation() -> None:
     assert sf.sfmatrix.shape == (256, 256)
     assert not sf.sfmatrix.any()
     assert not sf.sfmatrix.flags.writeable
+    # each entry of the view is the same zero, so a write to one entry would change all of them
+    with pytest.raises(ValueError, match="cannot set WRITEABLE flag to True"):
+        sf.sfmatrix.flags.writeable = True
+    # the storage of the matrix depends on the option, so the option stays as it was at construction
+    with pytest.raises(AttributeError, match="heating_only_approximation"):
+        sf.heating_only_approximation = False  # ty: ignore[invalid-assignment]
     # the channel fractions come from the approximate solution, and each one is above zero
     assert math.isclose(sf.get_frac_heating(), 1.0, rel_tol=1e-9)
     assert sf.get_frac_ionisation_tot() > 0.0
@@ -52,8 +59,9 @@ def test_heating_only_keeps_the_checks_of_the_triangular_solve(
     message: str,
 ) -> None:
     # the division gives the error of the triangular solve for a bad value in the right-hand side or in the
-    # loss function, and the full solver is the reference. The lowest energy is below each threshold, so the
-    # matrix of the full solver has a zero on the diagonal of row 0, and a loss function of zero is singular.
+    # loss function. The full solver is the reference. The lowest energy is below each threshold, so the
+    # matrix of the full solver has a zero on the diagonal of row 0. A loss function of zero at row 0 then
+    # makes the equation singular.
     sf = pynonthermal.SpencerFanoSolver(npts=64, emax_ev=1000, heating_only_approximation=heating_only_approximation)
     sf.add_ionisation(8, 2, 1e8)
     if bad_input == "rhsvec":
@@ -71,15 +79,22 @@ def test_heating_only_needs_linear_storage() -> None:
     npts = 4096
     # the first solver reads the data files, which the later solvers share
     pynonthermal.SpencerFanoSolver(npts=10).add_ionisation(8, 2, 1e8)
-    tracemalloc.start()
+    # a trace that the caller started, for example with PYTHONTRACEMALLOC=1, stays on. The peak counts only
+    # the memory that the block below adds.
+    started_trace = not tracemalloc.is_tracing()
+    if started_trace:
+        tracemalloc.start()
     try:
+        tracemalloc.reset_peak()
+        bytes_before = tracemalloc.get_traced_memory()[0]
         sf = pynonthermal.SpencerFanoSolver(npts=npts, heating_only_approximation=True)
         sf.add_ionisation(8, 2, 1e8)
         sf.solve(deposition_ev_per_s_per_cm3=1e5)
         sf.analyse_ntspectrum()
-        peak_bytes = tracemalloc.get_traced_memory()[1]
+        peak_bytes = tracemalloc.get_traced_memory()[1] - bytes_before
     finally:
-        tracemalloc.stop()
+        if started_trace:
+            tracemalloc.stop()
     assert peak_bytes < 0.05 * npts * npts * 8
     assert math.isclose(sf.get_frac_heating(), 1.0, rel_tol=1e-9)
 
@@ -94,9 +109,46 @@ def test_heating_only_balance_adds_nothing_to_the_matrix() -> None:
     assert math.isclose(sum(sf.get_ion_fractions(8).values()), 1.0, rel_tol=1e-9)
 
 
+def test_heating_only_fill_after_an_interrupt_sets_the_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    # an interrupt in the balance of a heating-only solver marks the matrix as stale. The next add call fills
+    # the matrix again. The matrix stays a view of one zero, and the level populations agree with ionpopdict.
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=3000, npts=300, heating_only_approximation=True)
+    sf.set_temperature(3000)
+    sf.set_atomic_data(use_collstrengths=False)
+    sf.add_element(8, 1e8, recomb_ratecoeffs={2: 1e-12, 3: 3e-12, 4: 5e-12}, excitation=True)
+    element = sf._balanced_elements[8]
+    assert element.excitation_templates
+    at_population = spencerfano._ExcitationTemplate.at_population
+    calls = []
+
+    def interrupt_first_call(template: spencerfano._ExcitationTemplate, n_ion: float) -> object:
+        calls.append(n_ion)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return at_population(template, n_ion)
+
+    monkeypatch.setattr(spencerfano._ExcitationTemplate, "at_population", interrupt_first_call)
+    with pytest.raises(KeyboardInterrupt):
+        sf.solve(deposition_ev_per_s_per_cm3=1e3)
+    monkeypatch.undo()
+    assert sf._sfmatrix_stale
+
+    sf.add_ionisation(1, 1, 1e5)
+    assert not sf._sfmatrix_stale
+    assert not sf.sfmatrix.flags.writeable
+    assert sf.sfmatrix.strides == (0, 0)
+    for ion_stage, templates in element.excitation_templates.items():
+        n_ion = sf.ionpopdict[8, ion_stage]
+        for transitionkey, template in templates.items():
+            assert sf.excitationlists[8, ion_stage][transitionkey].levelnumberdensity == n_ion * template.popfrac
+    sf.solve(deposition_ev_per_s_per_cm3=1e3)
+    assert not sf.sfmatrix.flags.writeable
+    assert math.isclose(sum(sf.get_ion_fractions(8).values()), 1.0, rel_tol=1e-9)
+
+
 def test_inactive_shells_have_no_matrix_fill(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 9 of the 27 shells of U II have a potential above the emax_ev of 3000 eV, so their cross section is
-    # zero at each energy of the grid
+    # 9 of the 27 shells of U II have a potential above the emax_ev of 3000 eV. The cross section of these 9
+    # shells is zero at each energy of the grid.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=3000, npts=1024)
     fills = []
     build_channel_fill = sf._build_channel_fill
