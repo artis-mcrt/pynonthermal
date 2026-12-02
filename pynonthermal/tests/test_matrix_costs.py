@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 
 import pynonthermal
-from pynonthermal import spencerfano
 from pynonthermal.base import _get_lossvec
+from pynonthermal.spencerfano import _ExcitationTemplate
 from pynonthermal.spencerfano import LotzApproximationWarning
 from pynonthermal.spencerfano import solve_upper_triangular
 
@@ -118,16 +118,16 @@ def test_heating_only_fill_after_an_interrupt_sets_the_records(monkeypatch: pyte
     sf.add_element(8, 1e8, recomb_ratecoeffs={2: 1e-12, 3: 3e-12, 4: 5e-12}, excitation=True)
     element = sf._balanced_elements[8]
     assert element.excitation_templates
-    at_population = spencerfano._ExcitationTemplate.at_population
+    at_population = _ExcitationTemplate.at_population
     calls = []
 
-    def interrupt_first_call(template: spencerfano._ExcitationTemplate, n_ion: float) -> object:
+    def interrupt_first_call(template: _ExcitationTemplate, n_ion: float) -> object:
         calls.append(n_ion)
         if len(calls) == 1:
             raise KeyboardInterrupt
         return at_population(template, n_ion)
 
-    monkeypatch.setattr(spencerfano._ExcitationTemplate, "at_population", interrupt_first_call)
+    monkeypatch.setattr(_ExcitationTemplate, "at_population", interrupt_first_call)
     with pytest.raises(KeyboardInterrupt):
         sf.solve(deposition_ev_per_s_per_cm3=1e3)
     monkeypatch.undo()
