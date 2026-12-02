@@ -3243,11 +3243,18 @@ class SpencerFanoSolver:
 
         For an excitation or an autoionisation, the method interpolates the product of y and the cross
         section between the middle energies (engrid_mid). The cross section of the grid is zero at
-        each middle energy below the threshold. If the cross section is finite at the threshold, its
-        term in N(E) is thus too small for some values of E. For these values, E plus the energy loss is
-        between the threshold and the next middle energy. A larger npts makes this range smaller, but the
-        error of the term in the range can stay almost 100 %. If the threshold is the energy loss, each E
-        of the range is smaller than the width of one grid interval.
+        each middle energy below the threshold. If the cross section is greater than zero at the
+        threshold, its term in N(E) is thus too small in a range of E. In that range, E plus the energy
+        loss is between the threshold and the next middle energy. A larger npts makes the range smaller,
+        but the error of the term in the range can stay almost 100 %. If the threshold is the energy
+        loss, the range starts at E = 0 and is narrower than one grid interval.
+
+        If deltaen is larger than emin_ev, the range holds all E from 0 to emin_ev for most of these
+        terms. Their sum is then too small at each E up to emin_ev. If each threshold is the energy
+        loss, no term has this error at an E larger than deltaen. A cross section can also start above
+        the energy loss. Then the term is too large if E plus the energy loss is between the last middle
+        energy below the threshold and the threshold. There the term is positive, but the cross section
+        is zero.
         """
         # both this method and calculate_frac_heating() read yvec, which exists only after solve()
         self._require_solved()
@@ -3281,15 +3288,18 @@ class SpencerFanoSolver:
             # the product of y and a cross section at an energy of the grid range, or zero outside the
             # grid. The solver holds y and the cross section at the middle energies of the grid
             # intervals (engrid_mid). This function interpolates the product linearly between these
-            # energies. Below the first middle energy, the values of the first interval apply.
+            # energies. Below the first middle energy, the values of the first grid interval apply.
+            #
             # The product is the quantity of the matrix, as in _get_y_weighted_by_xs(). Below a
-            # threshold, y holds only the losses to the free electrons, so it can be much larger than
-            # y above the threshold. An interpolation of y and of the cross section one by one
-            # multiplied that large y by the cross section above the threshold. N(E) was then 60
-            # times too large for a 10 eV transition at a free electron density of 100 cm^-3.
-            # This function does not call np.interp. It runs once for each transition at each
-            # quadrature node, and there the call overhead of np.interp costs more than the
-            # arithmetic. The grid is uniform, so the index and the weight are exact.
+            # threshold, y does not have the loss of that channel. At a low free electron density, y can
+            # thus be much larger than y above the threshold. An interpolation of y and of the cross
+            # section one by one multiplied that large y by the cross section above the threshold. The
+            # test in test_n_e_threshold.py shows this error. On its 101-point grid, N(0.1 eV) was 61
+            # times the value of a 9601-point grid.
+            #
+            # This function does not call np.interp. It runs once for each transition at each call of
+            # calculate_N_e(), and there the call overhead of np.interp costs more than the arithmetic.
+            # The grid is uniform, so the index and the weight are exact.
             if not e_min <= en_ev <= e_max:
                 return 0.0
             pos = max((en_ev - e_mid_min) / deltaen, 0.0)
@@ -3306,11 +3316,12 @@ class SpencerFanoSolver:
             for trans in transitions.values():
                 # Interpolate the product of y and the cross section at energy_ev + epsilon_trans_ev (see
                 # y_times_xs()). The two ionisation integrals below also use values between the grid
-                # points. Do not snap down to the grid point under that energy. Snapping lands below the
-                # transition energy whenever E has not yet carried the sum past it, and
-                # get_xs_excitation_vector makes the cross section exactly zero there, so the whole
-                # transition silently dropped out: on the helium benchmark at E = 0.25 eV that was 280
-                # of 296 transitions and 43% of N_e.
+                # points. Do not snap down to the grid point under that energy.
+                #
+                # If the method snaps down, the grid point can be below the transition energy. There,
+                # get_xs_excitation_vector() gives a cross section of zero, and the transition has no term.
+                # An earlier version of the method snapped down. On the helium benchmark at E = 0.25 eV,
+                # 280 of 296 transitions then had no term, and these transitions gave 43 % of N_e.
                 # the level population is absolute, so this term is not scaled by n_ion below
                 N_e += trans.levelnumberdensity * y_times_xs(energy_ev + trans.epsilon_trans_ev, trans.xs_vec)
 
@@ -3575,7 +3586,7 @@ class SpencerFanoSolver:
         # method. On the default grid (E_0 = 0.1 eV, deltaen = 3.9 eV), that integral is about 3 % of the
         # third term. This value is for an O II plasma and for a plasma of Fe I to Fe IV. With E_0 = 1 eV
         # and deltaen = 0.05 eV, the integral is 95 % of the third term for the O II plasma.
-        # calculate_N_e() also interpolates y between the energies of engrid_mid. Thus the integral of
+        # calculate_N_e() also interpolates between the energies of engrid_mid. Thus the integral of
         # calculate_N_e(E) times the energy of the three cases above agrees with the third term only approximately.
         #
         # it reads yvec, which exists only after solve(), and it caches its result in _frac_heating
@@ -4216,8 +4227,8 @@ class SpencerFanoSolver:
         # excitation is drawn flat because add_excitation does allow a transition energy below E_0.
         # The heating curve stops at E_0 instead of continuing, because l(E) * y(E) needs y, which the
         # solver only has above E_0. The energy that thermalises below E_0 is in get_frac_heating()
-        # (the integral of E * N_e over [0, E_0], and the Auger electrons of a channel below
-        # E_0), but it has no per-energy curve to draw here.
+        # (from the terms of the matrix, see calculate_frac_heating(), and from the Auger electrons of
+        # a channel below E_0), but it has no per-energy curve to draw here.
         engrid_low = np.arange(0.0, E_0, E_0 / 20.0, dtype=float)
         npts_low = len(engrid_low)
         # the three arrays are at the middle of each grid interval

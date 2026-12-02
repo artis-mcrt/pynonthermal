@@ -1,4 +1,4 @@
-"""Check N(E) for a band that has its threshold between two energies of the grid."""
+"""Check N(E) for an excitation or an autoionisation with a threshold between two middle energies of the grid."""
 
 import numpy as np
 import pytest
@@ -11,9 +11,8 @@ def _get_n_e_below_threshold(npts: int, autoionisation: bool) -> float:
     # a step of the cross section at the threshold of 10 eV
     xs_vec = np.where(sf.engrid_mid >= 10.0, 1e-16, 0.0)
     if autoionisation:
-        # hydrogen keeps 13.6 eV, so the 10 eV threshold gives a warning about the energy of the ion
-        with pytest.warns(UserWarning, match="is less than the energy that the ion must keep"):
-            sf.add_ionisation_channel(1, 1, 1e8, 10.0, xs_vec, autoionisation=True)
+        # Na I must keep only 5.1 eV, so the 10 eV threshold gives no warning about the energy of the ion
+        sf.add_ionisation_channel(11, 1, 1e8, 10.0, xs_vec, autoionisation=True)
     else:
         sf.add_excitation(1, 1, 1e8, xs_vec, 10.0)
     sf.override_n_e(100.0)
@@ -30,8 +29,13 @@ def test_n_e_interpolates_the_product_across_a_threshold(autoionisation: bool) -
     n_e_fine = _get_n_e_below_threshold(801, autoionisation)
     n_e_finer = _get_n_e_below_threshold(1601, autoionisation)
 
-    # a 9601-point grid gives 3.009e5, and the 801-point grid is 1.1 % below that value
+    # N(0.1 eV) is approximately inversely proportional to the width of the source. The source spreads
+    # over ceil(npts / 30) grid intervals, so its width changes with npts. A 9601-point grid gives
+    # 3.009e5. The 801-point grid is about 1 % below that value, mostly because its source is wider.
     assert n_e_fine == pytest.approx(3.009e5, rel=0.02)
+    # the 801-point grid and the 1601-point grid have the same width of the source (3.375 eV)
     assert n_e_finer == pytest.approx(n_e_fine, rel=2e-3)
-    # on the coarse grid, 10.1 eV is between the threshold and the next middle energy, so N(E) is too small
-    assert 0.4 * n_e_finer < n_e_coarse < 1.2 * n_e_finer
+    # On the coarse grid, 10.1 eV is between the threshold and the next middle energy, so N(E) is too
+    # small. Only this grid has the threshold in the interval of 10.1 eV, so only this grid shows the
+    # error of the old interpolation.
+    assert 0.4 * n_e_finer < n_e_coarse < n_e_finer
