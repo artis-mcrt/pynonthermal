@@ -21,11 +21,13 @@ README_BLOCK = re.compile(r"<!-- test(?P<continue>: continue)? -->\n```python\n(
 
 NOTEBOOK_RESULT_LABELS = {
     "quickstart.ipynb": ("heating:", "ionisation:", "excitation:", "sum:"),
-    # The first three labels are inputs of the solver. The other labels are results of the ionisation balance:
-    # the free electron density, and the ion fraction and the rate coefficient of two stages. The energy sum
-    # is one to rounding also with an error in these results, so the sum alone does not check them. The saved
-    # values of these lines are not near a rounding limit of the last digit that the notebook shows. The
-    # values of the lines of the other stages are near such a limit.
+    # The notebook calculates the values of the first three labels before it uses the solver. The other
+    # labels are results of the ionisation balance. They are the free electron density, and the ion fraction
+    # and the ionisation rate coefficient of two stages. The energy sum is one to rounding also with an error
+    # in these results. Thus the test compares these lines and not the energy sum.
+    #
+    # The saved values of these lines are far from a rounding limit of the last digit that the notebook shows.
+    # In units of that digit, each line of the other stages has a value that is nearer to such a limit.
     "fe_ionbalance_sn1a.ipynb": (
         "iron number density:",
         "cobalt number density:",
