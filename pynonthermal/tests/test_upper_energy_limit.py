@@ -123,6 +123,27 @@ def test_array_cross_section_above_emax_gives_no_n_e() -> None:
         assert sf.calculate_N_e(energy_ev) == sf_without.calculate_N_e(energy_ev) > 0.0
 
 
+def test_function_cross_section_only_above_the_last_middle_gives_no_n_e() -> None:
+    # The function is zero up to 99.8 eV, above the middle of the last interval below emax_ev (99.505 eV). Thus
+    # only the last column has a cross section, and the channel has no ionisation. Its N(E) must also be zero.
+    # With yvec[-2] at emax_ev and the cross section of the function there, the grid part of the second
+    # integral gave a fraction of 3.2e-3 of N(E).
+    def get_solver(with_channel: bool) -> pynonthermal.SpencerFanoSolver:
+        sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=101)
+        sf.add_ionisation(8, 1, 1e6)
+        if with_channel:
+            sf.add_ionisation_channel(8, 2, 1e6, 90.0, lambda energies_ev: np.where(energies_ev > 99.8, 1e-16, 0.0))
+        sf.override_n_e(1e5)
+        sf.solve(deposition_ev_per_s_per_cm3=1e5)
+        return sf
+
+    sf = get_solver(with_channel=True)
+    sf_without = get_solver(with_channel=False)
+    assert sf.get_ionisation_ratecoeff(8, 2) == 0.0
+    for energy_ev in (0.5, 1.0, 2.0, 3.0):
+        assert sf.calculate_N_e(energy_ev) == sf_without.calculate_N_e(energy_ev) > 0.0
+
+
 @pytest.mark.parametrize(("emax_ev", "npts"), [(100, 183), (3000, 43), (1000, 122), (100, 101)])
 def test_array_cross_section_at_emax_is_that_of_the_last_interval_below_emax(emax_ev: float, npts: int) -> None:
     # On the first three grids, a top of the grid from the last two middle energies is one rounding step

@@ -3402,16 +3402,19 @@ class SpencerFanoSolver:
                     )
                     # the rest is smooth on the scale of J, so y comes from the solution, and the
                     # cross section from the array of the channel. The last point is E_max, which is half
-                    # an interval above the last energy of engrid_mid below it. The values of y of that last
-                    # interval apply up to E_max. The interval of the last column is above E_max, and it has
-                    # no electrons (see sourcevec in __init__). The channel gives the cross section at E_max,
-                    # as in the sub-grid above. With xs_grid[-2] there, a function cross section gave a step
-                    # in N(E) where the sub-grid reaches E_max.
+                    # an interval above the last energy of engrid_mid below it. The interval of the last
+                    # column is above E_max, and it has no electrons (see sourcevec in __init__). At E_max,
+                    # the channel gives the cross section, and _get_y_weighted_by_xs() gives y, as in the
+                    # sub-grid above. Thus y is zero there if xs_grid[-2] is zero. With xs_grid[-2] at E_max,
+                    # a function cross section gave a step in N(E) where the sub-grid reaches E_max.
                     if stopindex < len(self.engrid) - 1:
+                        arr_e_max = np.array([e_max])
                         N_e_ion += self._integrate_shell_secondaries(
                             arr_e_p=np.append(self.engrid_mid[stopindex:-1], e_max),
-                            arr_y=np.append(self.yvec[stopindex:-1], self.yvec[-2]),
-                            arr_xs=np.append(channel.xs_grid[stopindex:-1], channel.evaluate_xs(np.array([e_max]))),
+                            arr_y=np.append(
+                                self.yvec[stopindex:-1], self._get_y_weighted_by_xs(channel.xs_grid, arr_e_max)
+                            ),
+                            arr_xs=np.append(channel.xs_grid[stopindex:-1], channel.evaluate_xs(arr_e_max)),
                             e_s=energy_ev,
                             ionpot_ev=ionpot_ev,
                             J=J,
