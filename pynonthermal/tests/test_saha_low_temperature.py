@@ -1,12 +1,18 @@
-"""Check the Saha coefficient where its Boltzmann factor alone is below the range of double precision."""
+"""Check the Saha ratio coefficient at the limits of the range of double precision."""
 
 import math
 import sys
+from decimal import Decimal
+from fractions import Fraction
 
+import numpy as np
+import pytest
+
+import pynonthermal.collion
 import pynonthermal.ionbalance
 
-# the NIST ionisation potential of hydrogen [eV]
-IONPOT_H_EV = 13.598434599702
+# the NIST ionisation potential of hydrogen [eV], from the table that get_saha_ion_fractions() reads
+IONPOT_H_EV = pynonthermal.collion.get_nist_ionisation_energies_ev()[(1, 1)]
 
 
 def test_saha_factor_at_a_low_temperature() -> None:
@@ -27,7 +33,7 @@ def test_saha_factor_at_a_low_temperature() -> None:
     assert math.isclose(fractions[2], 1.8158e-159, rel_tol=1e-4)
     assert fractions[1] == 1.0
 
-    # at 205 K the coefficient is a subnormal double, and the root search still gives the fraction
+    # at 205 K the coefficient is a subnormal double, and the root find still gives the fraction
     saha_factor = pynonthermal.ionbalance.get_saha_factor(205.0, IONPOT_H_EV, 2.0, 1.0)
     assert 0.0 < saha_factor < sys.float_info.min
     assert math.isclose(saha_factor, 3.489e-316, rel_tol=1e-3)
@@ -101,8 +107,31 @@ def test_saha_factor_with_a_quotient_of_the_potential_above_the_range() -> None:
 
 
 def test_saha_factor_above_the_range_is_infinite() -> None:
-    # at 1e200 K the coefficient is about 1e315, above the largest double. math.exp() raises an OverflowError
+    # at 1e200 K the coefficient is about 4.8e315, above the largest double. math.exp() raises an OverflowError
     # there, and the product of the factors gave inf.
     assert pynonthermal.ionbalance.get_saha_factor(1e200, 1.0, 1.0, 1.0) == math.inf
-    # a coefficient just below the range stays finite
+    # at 1e195 K the coefficient is about 1.5e308, below the largest double, and it stays finite
     assert 1e300 < pynonthermal.ionbalance.get_saha_factor(1e195, 1.0, 1.0, 1.0) < math.inf
+
+
+def test_saha_factor_rejects_an_argument_outside_the_range_of_a_float() -> None:
+    # Fraction(1, 10**400) is greater than zero, but it is 0.0 as a float. Then math.log() raised an error
+    # that named no argument.
+    small = Fraction(1, 10**400)
+    with pytest.raises(ValueError, match="double precision"):
+        pynonthermal.ionbalance.get_saha_factor(1e4, 13.6, 2.0, small)  # ty: ignore[invalid-argument-type]
+    # Decimal("1e400") is finite, but it is inf as a float. Two such partition functions gave nan.
+    large = Decimal("1e400")
+    with pytest.raises(ValueError, match="double precision"):
+        pynonthermal.ionbalance.get_saha_factor(6000.0, 13.6, large, large)  # ty: ignore[invalid-argument-type]
+
+
+def test_saha_factor_with_a_float16_ionisation_potential() -> None:
+    # without the conversion to Python floats, NumPy changes the temperature 1e5 K to float16 inf in the
+    # quotient with a float16 ionpot_ev. Then the coefficient is 4.8 times too large.
+    ionpot_ev = np.float16(13.6)
+    assert math.isclose(
+        pynonthermal.ionbalance.get_saha_factor(1e5, ionpot_ev, 2.0, 1.0),  # ty: ignore[invalid-argument-type]
+        pynonthermal.ionbalance.get_saha_factor(1e5, float(ionpot_ev), 2.0, 1.0),
+        rel_tol=1e-12,
+    )
