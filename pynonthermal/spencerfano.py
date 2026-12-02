@@ -693,15 +693,19 @@ class SpencerFanoSolver:
         self._sfmatrix_writes = 0
 
     @property
-    def ionpopdict(self) -> Mapping[tuple[int, int], float]:
+    def ionpopdict(self) -> types.MappingProxyType[tuple[int, int], float]:
         """The number density [cm^-3] of each ion, keyed by (Z, ion_stage), as a read-only view.
 
-        The matrix holds the terms of each population, so a write to the populations alone gave results
-        that were not consistent: the reported density changed, and the matrix kept the old population.
-        A write to the view raises a TypeError. To change a population, make a new solver, or use the
-        ionisation balance of add_element().
+        The matrix holds the terms of each population. Thus a write to the populations alone gave results
+        that were not consistent. The reported density changed, but the matrix kept the old population.
+
+        An item assignment or a del on the view raises a TypeError. A dict method that writes, for example
+        update(), raises an AttributeError. To get a copy that you can change or pickle, call dict() on the
+        view. To change a population, make a new solver. You can also use the ionisation balance of
+        add_element().
         """
-        # a new view at each call, because the solver keeps no view that copy.deepcopy() cannot copy
+        # a new view at each call. copy.deepcopy() cannot copy a MappingProxyType, so the view in an attribute
+        # would stop copy.deepcopy() of all solvers.
         return types.MappingProxyType(self._ionpopdict)
 
     @property
@@ -3805,7 +3809,7 @@ class SpencerFanoSolver:
                         Z,
                         ion_stage,
                         ionpot_ev=ionpot_valence,
-                        Zbar=get_Zbar(ions=tuple(self._ionpopdict.keys()), ionpopdict=self._ionpopdict),
+                        Zbar=get_Zbar(ions=tuple(self.ionpopdict.keys()), ionpopdict=self.ionpopdict),
                         lotz_a_cm2_ev2=self._lotz_a_cm2_ev2,
                     )
                     print(f"       approx workfn: {workfn_ev:8.2f} [eV] (without Spencer-Fano solution)")

@@ -228,6 +228,7 @@ Use the same ion to read its population and rate coefficients.
 ```python
 sf.get_ion_fractions(Z)  # {ion_stage: fraction of the element}
 sf.ionpopdict  # {(Z, ion_stage): number density [cm^-3]}, a read-only view
+dict(sf.ionpopdict)  # a copy that you can change or pickle
 sf.get_n_e()  # free (thermal) electron density [cm^-3]
 sf.get_n_e_nt()  # non-thermal electron density [cm^-3]
 sf.get_n_ion_tot()  # total nuclei [cm^-3]

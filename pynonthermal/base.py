@@ -10,6 +10,7 @@ import math
 import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -254,7 +255,7 @@ def _get_n_e_limit(energy_ev: float) -> float:
     return omegap_limit**2 * ME / (4 * math.pi * QE**2)
 
 
-def get_n_tot(ions: Sequence[tuple[int, int]], ionpopdict: dict[tuple[int, int], float]) -> float:
+def get_n_tot(ions: Sequence[tuple[int, int]], ionpopdict: Mapping[tuple[int, int], float]) -> float:
     """Get the total number density [cm^-3] of the nuclei of the ions, from ionpopdict."""
     n_tot = 0.0
     for Z, ion_stage in ions:
@@ -262,7 +263,7 @@ def get_n_tot(ions: Sequence[tuple[int, int]], ionpopdict: dict[tuple[int, int],
     return n_tot
 
 
-def get_Zbar(ions: Iterable[tuple[int, int]], ionpopdict: dict[tuple[int, int], float]) -> float:
+def get_Zbar(ions: Iterable[tuple[int, int]], ionpopdict: Mapping[tuple[int, int], float]) -> float:
     """Get the mean atomic number of the ions, weighted by their number densities in ionpopdict.
 
     This is the mean number of protons per nucleus.

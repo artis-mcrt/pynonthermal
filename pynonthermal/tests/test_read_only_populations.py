@@ -1,5 +1,6 @@
 """Check that the public view of the ion populations cannot change the model."""
 
+import copy
 import math
 
 import pytest
@@ -50,3 +51,10 @@ def test_view_follows_the_populations_of_a_balance() -> None:
     assert view != populations_guess
     assert math.isclose(sum(view.values()), 1e8, rel_tol=1e-12)
     assert math.isclose(view[8, 2], sf.get_ion_fractions(8)[2] * 1e8, rel_tol=1e-12)
+
+
+def test_solver_keeps_no_view() -> None:
+    # copy.deepcopy() cannot copy a MappingProxyType. This test fails if an attribute of the solver holds the view.
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=1000, npts=256)
+    assert not sf.ionpopdict
+    assert not copy.deepcopy(sf).ionpopdict
