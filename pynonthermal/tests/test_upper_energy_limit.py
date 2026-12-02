@@ -37,7 +37,14 @@ def test_direct_ionisation_in_the_last_interval_is_rejected(ionpot_ev: float) ->
     # has no electrons. Thus the channel cannot ionise. Without the check, its ionisation fraction is zero
     # with no error. On a grid of 1601 points, the fraction is 0.011 for a potential of 100.5 eV.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=101, npts=101)
-    with pytest.raises(ValueError, match=r"in the last interval of the energy grid \(100\.0 to 101\.0 eV\)"):
+    # A check of the top of the grid can also reject a potential at emax_ev. Thus, at emax_ev, the test accepts
+    # each message that names the potential.
+    match = (
+        r"in the last interval of the energy grid \(100\.0 to 101\.0 eV\)"
+        if ionpot_ev < 101.0
+        else r"^ionpot_ev \(101\.0 eV\)"
+    )
+    with pytest.raises(ValueError, match=match):
         sf.add_ionisation_channel(
             8, 1, 1e8, ionpot_ev, lambda energies_ev: np.where(energies_ev > ionpot_ev, 1e-16, 0.0)
         )
