@@ -254,7 +254,7 @@ the lower level population `levelnumberdensity` in cm^-3, the cross sections `xs
 `sf.engrid_mid`, and the transition energy `epsilon_trans_ev` in eV.
 
 The solution itself is `sf.yvec` over `sf.engrid_mid`, both read-only arrays: `sf.yvec[j]` is the solution
-at the middle of the grid interval that starts at `sf.engrid[j]`. The interval of the last value starts at
+at the middle of the grid interval that starts at `sf.engrid[j]`. The grid interval of the last value starts at
 `emax_ev`. No electron has an energy above `emax_ev`, so `sf.yvec[-1]` is zero. With `verbose=True` the
 solver prints the per-ion and per-shell breakdown as it analyses the solution.
 
@@ -269,7 +269,8 @@ sf.get_d_etaexcitation_by_d_en_vec()  # to excitation
 ```
 
 The sum of the ionisation array times `sf.deltaen` is `get_frac_ionisation_tot()`, and the same is
-true for excitation. `plot_channels()` draws each array times the energy.
+true for excitation. `plot_channels()` draws each array times the energy. The last value of each array is
+zero, as `sf.yvec[-1]` is. `plot_yspectrum()` and `plot_channels()` do not plot that value.
 
 ### 6. Plot the solution
 
@@ -590,11 +591,11 @@ with pynonthermal.SpencerFanoSolver() as sf:
   `None` for an ion whose population the solver already holds.
 - `ionpot_ev`: the ionisation potential in eV, or the excitation energy of the autoionising level of an
   autoionisation channel. It must lie between `emin_ev` and `emax_ev`. The cross section of a
-  direct-ionisation channel must be zero at and below it. Any value in that range is allowed, so a
-  channel need not be a subshell of the built-in table; a total ionisation cross section for the ion
-  works too. A direct ionisation must have its potential below the start of the last grid interval,
-  `sf.engrid[-2]`. No electron is above `emax_ev`, so a channel with its potential in the last interval
-  cannot ionise, and the solver gives a `ValueError`.
+  direct-ionisation channel must be zero at and below it. A channel need not be a subshell of the
+  built-in table; a total ionisation cross section for the ion works too. A direct ionisation must have
+  its potential below the start of the last grid interval, `sf.engrid[-2]`. No electron is above
+  `emax_ev`, so a direct ionisation with its potential in the last grid interval cannot ionise, and the
+  solver gives a `ValueError`.
 - `xs_vec`: the cross section, non-negative and finite.
 - `channelkey`: any key that is unique within the ion, for the verbose output.
 - `n_ejected`, `level_energy_ev`, `auger_electron_energy_ev`, and `autoionisation`: the options of the

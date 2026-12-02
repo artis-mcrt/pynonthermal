@@ -253,9 +253,9 @@ def test_N_e_empty_second_integral_domain() -> None:
         got = sf.calculate_N_e(energy_ev)
         assert math.isclose(got, expected, rel_tol=5e-4)
 
-        # reproduce the term the old clamping added, and check the result would no longer pass
-        # the clamped index is the last column, which has no electrons, so the term uses the last interval
-        # below emax_ev
+        # reproduce the size of the term that the old clamping added, and check that the result would not pass.
+        # The clamped index is the last column. That column has no electrons, so the old term is now zero. The
+        # term here uses the last interval below emax_ev, which gives a term of almost the same size.
         clamped_index = sf.get_energyindex_lteq(2 * energy_ev + ionpot_ev) - 1
         spurious = 1e8 * float(
             sf.deltaen
@@ -272,8 +272,8 @@ def test_N_e_empty_second_integral_domain() -> None:
 def test_N_e_second_integral_ends_at_emax() -> None:
     # The second integral of KF92 eq. 6 runs over [2E + I, E_max]. It becomes empty at E = (E_max - I) / 2, so
     # N(E) is continuous there. The solution is at the middle of each grid interval, and the last of these
-    # energies below E_max is half an interval below it. With an integral that does not end at E_max, N(E)
-    # has a step of the order of the term below, which is half an interval at E_max.
+    # energies below E_max is half an interval below it. With an integral that does not end at E_max, N(E) has
+    # a step at that energy. The step is of the order of the term below, which is half an interval at E_max.
     with pynonthermal.SpencerFanoSolver(emin_ev=1400, emax_ev=3000, npts=150) as sf:
         sf.add_ionisation(11, 10, n_ion=1e8)
         sf.solve(deposition_ev_per_s_per_cm3=1e8)
@@ -382,7 +382,8 @@ def test_N_e_epsilon_integral_value_on_a_narrow_domain() -> None:
                 narrow_domain_seen |= (enlambda - ionpot_ev) < sf.deltaen
                 arr_epsilon = np.linspace(ionpot_ev, enlambda, num=20001)
                 arr_e_p = arr_epsilon + energy_ev
-                arr_y = np.interp(arr_e_p, sf.engrid_mid, sf.yvec, left=0.0, right=0.0)
+                # the values of the last interval below emax_ev apply up to emax_ev, as in the solver
+                arr_y = np.interp(arr_e_p, sf.engrid_mid[:-1], sf.yvec[:-1], left=0.0)
                 arr_xs = pynonthermal.collion.get_arxs_array_shell(arr_e_p, shell)
                 arr_p = psecondary(arr_e_p, arr_epsilon - ionpot_ev, ionpot_ev, J)
                 expected += float(np.trapezoid(arr_y * arr_xs * arr_p, arr_epsilon))
@@ -390,7 +391,7 @@ def test_N_e_epsilon_integral_value_on_a_narrow_domain() -> None:
             en_lower2 = 2 * energy_ev + ionpot_ev
             if en_lower2 < emax:
                 arr_e_p2 = np.linspace(en_lower2, emax, num=40001)
-                arr_y2 = np.interp(arr_e_p2, sf.engrid_mid, sf.yvec, left=0.0, right=0.0)
+                arr_y2 = np.interp(arr_e_p2, sf.engrid_mid[:-1], sf.yvec[:-1], left=0.0)
                 arr_xs2 = pynonthermal.collion.get_arxs_array_shell(arr_e_p2, shell)
                 arr_p2 = psecondary(arr_e_p2, energy_ev, ionpot_ev, J)
                 expected += float(np.trapezoid(arr_y2 * arr_xs2 * arr_p2, arr_e_p2))

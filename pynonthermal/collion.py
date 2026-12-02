@@ -854,8 +854,9 @@ class _GridXs:
         # The last energy of arr_enev is the middle of the interval above the top of the grid, which has no
         # electrons (see sourcevec in SpencerFanoSolver.__init__()). Below that energy, the value of the last
         # interval below the top of the grid applies, as for the solution in calculate_N_e(). An interpolation
-        # to the last value of the array used a cross section from above the top of the grid. At the last
-        # energy of arr_enev, the function gives the last value of the array, and it gives zero above it.
+        # to the last value of the array used a cross section from above the top of the grid.
+        #
+        # At the last energy of arr_enev, the function gives the last value of the array, and it gives zero above it.
         # The limit is the last energy of arr_enev, and the function does not calculate the top of the grid.
         # A top from the last two energies can be one rounding step below emax_ev. The function then
         # interpolated at emax_ev, where calculate_N_e() ends its integrals.

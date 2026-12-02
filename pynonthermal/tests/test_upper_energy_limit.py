@@ -4,6 +4,7 @@ import math
 
 import matplotlib.pyplot as plt
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 import pynonthermal
@@ -30,11 +31,11 @@ def test_cross_section_above_emax_gives_no_ionisation() -> None:
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
 
 
-@pytest.mark.parametrize("ionpot_ev", [100.0, 100.5, 100.99])
+@pytest.mark.parametrize("ionpot_ev", [100.0, 100.5, 100.99, 101.0])
 def test_direct_ionisation_in_the_last_interval_is_rejected(ionpot_ev: float) -> None:
     # The last interval is from 100 eV to 101 eV. Its column has no cross section, and the column above it
-    # has no electrons. Thus the channel cannot ionise. Before the check, its ionisation fraction was zero
-    # with no error. On a grid of 1601 points, the fraction is 0.013 for a potential of 100.5 eV.
+    # has no electrons. Thus the channel cannot ionise. Without the check, its ionisation fraction is zero
+    # with no error. On a grid of 1601 points, the fraction is 0.011 for a potential of 100.5 eV.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=101, npts=101)
     with pytest.raises(ValueError, match=r"in the last interval of the energy grid \(100\.0 to 101\.0 eV\)"):
         sf.add_ionisation_channel(
@@ -44,13 +45,16 @@ def test_direct_ionisation_in_the_last_interval_is_rejected(ionpot_ev: float) ->
 
     # a potential below the start of the last interval ionises
     sf.add_ionisation_channel(8, 1, 1e8, 99.99, lambda energies_ev: np.where(energies_ev > 99.99, 1e-16, 0.0))
-    # an autoionisation channel has no such check, because it uses the values at the middles, as an excitation
+    # an autoionisation channel has no such check, because it uses the values at the middles, as an excitation.
+    # Above the middle of the last interval (100.5 eV), only the last column has a cross section, so the
+    # channel has no ionisation.
     sf.add_ionisation_channel(
         8, 2, 1e8, ionpot_ev, lambda energies_ev: np.where(energies_ev >= ionpot_ev, 1e-16, 0.0), autoionisation=True
     )
     sf.override_n_e(1e6)
     sf.solve(deposition_ev_per_s_per_cm3=1e5)
     assert sf.get_frac_ionisation_ion(8, 1) > 0.0
+    assert (sf.get_ionisation_ratecoeff(8, 2) > 0.0) == (ionpot_ev <= sf.engrid_mid[-2])
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-9)
 
 
@@ -75,10 +79,10 @@ def test_source_ends_at_emax(npts: int) -> None:
 
 
 def test_n_e_uses_the_last_interval_below_emax() -> None:
-    # The first integral of N(E) at 49.6 eV uses the solution from 63.2 eV to 100 eV, which includes the top
-    # half of the last interval below emax_ev. The values of that interval apply up to emax_ev. Thus a grid
-    # of 101 points agrees with a grid of 801 points. An interpolation to the zero of the last column gave a
-    # value that was too small.
+    # The first integral of N(E) at 49.6 eV uses the solution from 63.2 eV to 100 eV. That range includes the
+    # top half of the last interval below emax_ev. The values of that interval apply up to emax_ev. Thus a grid
+    # of 101 points agrees with a grid of 801 points. With the source in the last column, the value was 1.3e-2
+    # below that of 801 points.
     def get_n_e(npts: int) -> float:
         sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=npts)
         sf.add_ionisation(8, 1, 1e6)
@@ -92,7 +96,7 @@ def test_n_e_uses_the_last_interval_below_emax() -> None:
 def test_array_cross_section_above_emax_gives_no_n_e() -> None:
     # An array that is zero in each interval below emax_ev and not zero in the last column. The cross section
     # between the middles of the intervals must not use the value of the last column. With an interpolation
-    # to that value, N(E) was above zero and the rate coefficient was zero.
+    # to that value, the cross section was above zero from 99.5 eV to 100 eV.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=100)
     sf.add_ionisation(8, 1, 1e6)
     xs_vec = np.zeros(100)
@@ -127,10 +131,10 @@ def test_array_cross_section_at_emax_is_that_of_the_last_interval_below_emax(ema
 
 
 def test_last_column_of_array_cross_section_does_not_change_n_e() -> None:
-    # The threshold of 98 eV is near the emax_ev of 100 eV, so the integrals of N(E) at 0.5 eV and at 1 eV
-    # end at emax_ev, and calculate_N_e() evaluates the cross section there. The last column has no
-    # electrons, so its cross section has no effect on N(E). On this grid, the function of the array gave
-    # the mean of the last two values at emax_ev, and N(E) changed by a fraction of 1.3e-4.
+    # The threshold of 98 eV is near the emax_ev of 100 eV. Thus the integrals of N(E) at 0.5 eV and at 1 eV
+    # end at emax_ev, where calculate_N_e() evaluates the cross section. The last column has no electrons, so
+    # its cross section has no effect on N(E). On this grid, the function of the array gave the mean of the
+    # last two values at emax_ev. N(E) then changed by a fraction of 1.3e-4.
     def get_solver(xs_last_column: float) -> pynonthermal.SpencerFanoSolver:
         sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=183)
         sf.add_ionisation(8, 1, 1e6)
@@ -145,6 +149,44 @@ def test_last_column_of_array_cross_section_does_not_change_n_e() -> None:
     sf_same_value = get_solver(1e-17)
     for energy_ev in (0.5, 1.0):
         assert sf.calculate_N_e(energy_ev) == sf_same_value.calculate_N_e(energy_ev) > 0.0
+
+
+def test_excitation_term_of_n_e_uses_the_last_interval_below_emax() -> None:
+    # E + epsilon_trans_ev is from 99.51 eV to 99.99 eV, between the middle of the last interval below emax_ev
+    # (99.505 eV) and emax_ev. The values of that interval apply there. An interpolation towards the zero of the
+    # last column gave a value that was up to 20 % too small.
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=101)
+    sf.add_excitation(8, 1, 1e6, lambda energies_ev: np.where(energies_ev >= 99.4, 1e-16, 0.0), 99.4, "top")
+    sf.override_n_e(1e5)
+    sf.solve(deposition_ev_per_s_per_cm3=1e5)
+
+    trans = sf.excitationlists[8, 1]["top"]
+    expected = trans.levelnumberdensity * float(sf.yvec[-2] * trans.xs_vec[-2])
+    assert expected > 0.0
+    for energy_ev in (0.11, 0.3, 0.59):
+        assert math.isclose(sf.calculate_N_e(energy_ev), expected, rel_tol=1e-12)
+
+
+@pytest.mark.parametrize("as_array", [False, True])
+def test_n_e_has_no_step_where_the_sub_grid_reaches_emax(as_array: bool) -> None:
+    # At this energy, 2E + I is at engrid_mid[-4]. Above it, the sub-grid of the second integral covers the top
+    # half of the last interval below emax_ev. Below it, the grid part covers that half. Both parts must use the
+    # same y and the same cross section there. With xs_grid[-2] at emax_ev in the grid part, the step was
+    # 5.7e-3 for a function. With the mean of yvec[-2] and yvec[-1] at emax_ev, the step was 1.8e-2 for an array.
+    def get_xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        u = np.maximum(energies_ev / 96.5, 1.0)
+        return 3e-17 * np.log(u) / u
+
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=101)
+    sf.add_ionisation_channel(8, 1, 1e6, 96.5, get_xs(np.asarray(sf.engrid_mid)) if as_array else get_xs)
+    sf.override_n_e(1e5)
+    sf.solve(deposition_ev_per_s_per_cm3=1e5)
+
+    energy_step_ev = 0.5 * (float(sf.engrid_mid[-4]) - 96.5)
+    n_e_below = sf.calculate_N_e(energy_step_ev - 1e-6)
+    n_e_above = sf.calculate_N_e(energy_step_ev + 1e-6)
+    # the array has a step of 3.1e-4 from the trapezoid of the secondary distribution over the top half interval
+    assert abs(n_e_below - n_e_above) < (1e-3 if as_array else 1e-5) * n_e_above
 
 
 def test_channel_plot_ends_below_emax() -> None:
