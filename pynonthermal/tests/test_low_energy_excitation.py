@@ -4,25 +4,32 @@ import math
 
 import numpy as np
 import polars as pl
+import pytest
 
 import pynonthermal
+from pynonthermal.constants import K_B
+
+TEMPERATURE = 6000.0
+N_ION = 1e8
 
 
-def _level_table() -> pl.DataFrame:
+def _level_table(levels: pl.DataFrame | None = None, transitions: pl.DataFrame | None = None) -> pl.DataFrame:
     # the transition from level 0 to level 1 has 0.5 eV, below the emin_ev of 1 eV of the tests
-    levels = pl.DataFrame({"levelindex": [0, 1, 2], "energy_ev": [0.0, 0.5, 4.0], "g": [1.0, 3.0, 5.0]})
-    transitions = pl.DataFrame(
-        {
-            "lower": [0, 0, 1],
-            "upper": [1, 2, 2],
-            "A": [1e6, 1e8, 1e8],
-            "collstr": [-1.0, -1.0, -1.0],
-            "forbidden": [0, 0, 0],
-            "epsilon_trans_ev": [0.5, 4.0, 3.5],
-            "lower_g": [1.0, 1.0, 3.0],
-            "upper_g": [3.0, 5.0, 5.0],
-        }
-    )
+    if levels is None:
+        levels = pl.DataFrame({"levelindex": [0, 1, 2], "energy_ev": [0.0, 0.5, 4.0], "g": [1.0, 3.0, 5.0]})
+    if transitions is None:
+        transitions = pl.DataFrame(
+            {
+                "lower": [0, 0, 1],
+                "upper": [1, 2, 2],
+                "A": [1e6, 1e8, 1e8],
+                "collstr": [-1.0, -1.0, -1.0],
+                "forbidden": [0, 0, 0],
+                "epsilon_trans_ev": [0.5, 4.0, 3.5],
+                "lower_g": [1.0, 1.0, 3.0],
+                "upper_g": [3.0, 5.0, 5.0],
+            }
+        )
     return pl.DataFrame(
         {
             "Z": [8],
@@ -43,24 +50,29 @@ def test_level_data_includes_a_transition_below_emin() -> None:
     # A 100 eV electron can excite a 0.5 eV transition on a grid that starts at 1 eV. add_excitation()
     # accepts the transition, and the level data left it out.
     sf_levels = _get_solver()
-    sf_levels.set_temperature(6000)
+    sf_levels.set_temperature(TEMPERATURE)
     sf_levels.set_atomic_data(adata_polars=_level_table())
-    sf_levels.add_ion_excitation(8, 2, n_ion=1e8)
+    sf_levels.add_ion_excitation(8, 2, n_ion=N_ION)
     transitions = sf_levels.excitationlists[8, 2]
     assert transitions.keys() == {(0, 1), (0, 2), (1, 2)}
     assert transitions[0, 1].epsilon_trans_ev == 0.5
     assert transitions[0, 1].xs_vec.all()
 
-    # the same transitions through add_excitation(), with the same cross sections and level populations
+    # the same transitions through add_excitation(). The LTE level populations and the cross sections come
+    # from the level table and not from sf_levels, so that the comparison also checks the values of the
+    # level path.
+    table = _level_table()
+    levels = table["levels"].item()
+    weights = levels["g"].to_numpy() * np.exp(-levels["energy_ev"].to_numpy() / (K_B * TEMPERATURE))
     sf_direct = _get_solver()
-    for transitionkey, transition in transitions.items():
+    for row in table["transitions"].item().iter_rows(named=True):
         sf_direct.add_excitation(
             8,
             2,
-            transition.levelnumberdensity,
-            transition.xs_vec,
-            transition.epsilon_trans_ev,
-            transitionkey=transitionkey,
+            N_ION * weights[row["lower"]] / weights.sum(),
+            pynonthermal.excitation.get_xs_excitation_vector(sf_direct.engrid_mid, row),
+            row["epsilon_trans_ev"],
+            transitionkey=(row["lower"], row["upper"]),
         )
 
     sf_levels.solve(deposition_ev_per_s_per_cm3=1e5)
@@ -76,11 +88,82 @@ def test_level_data_includes_a_transition_below_emin() -> None:
         assert math.isclose(ratecoeff, sf_direct.get_excitation_ratecoeff(8, 2, transitionkey), rel_tol=1e-12)
 
 
-def test_bundled_level_data_includes_the_transitions_below_emin() -> None:
-    # Fe II at 6000 K has 44 active transitions below 1 eV in the bundled table, with the default level limits.
-    # Without them, the excitation fraction was 0.26615.
+def test_balanced_level_data_includes_a_transition_below_emin() -> None:
+    # The balanced path adds the bands of the level data at the provisional populations, and solve()
+    # rescales them. On this grid, deltaen is 0.099 eV, so the band of the 0.5 eV transition has k = 5.
+    recomb_ratecoeffs = {3: 1e-12, 4: 1e-11}
+    deposition = 1e7
+    sf_balanced = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=1000)
+    sf_balanced.set_temperature(TEMPERATURE)
+    sf_balanced.set_atomic_data(adata_polars=_level_table())
+    sf_balanced.add_element(8, n_elem=N_ION, recomb_ratecoeffs=recomb_ratecoeffs, excitation=True)
+    transitions = sf_balanced.excitationlists[8, 2]
+    assert transitions.keys() == {(0, 1), (0, 2), (1, 2)}
+    assert transitions[0, 1].epsilon_trans_ev < sf_balanced.engrid[0]
+    assert int(transitions[0, 1].epsilon_trans_ev / sf_balanced.deltaen) == 5
+    sf_balanced.solve(deposition_ev_per_s_per_cm3=deposition, balance_tol=1e-6)
+    populations = {ion_stage: sf_balanced.ionpopdict[8, ion_stage] for ion_stage in (2, 3, 4)}
+    # the balance moves the populations away from the provisional ones, so the rescale of the bands runs
+    assert 0.1 < populations[3] / sum(populations.values()) < 0.9
+
+    # the same plasma with the populations of the balance as fixed populations
+    sf_fixed = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100, npts=1000)
+    sf_fixed.set_temperature(TEMPERATURE)
+    sf_fixed.set_atomic_data(adata_polars=_level_table())
+    for ion_stage, n_ion in populations.items():
+        sf_fixed.add_ionisation(8, ion_stage, n_ion)
+    sf_fixed.add_ion_excitation(8, 2, n_ion=populations[2])
+    sf_fixed.solve(deposition_ev_per_s_per_cm3=deposition)
+
+    assert sf_fixed.excitationlists[8, 2].keys() == transitions.keys()
+    np.testing.assert_allclose(
+        sf_balanced.sfmatrix, sf_fixed.sfmatrix, rtol=1e-9, atol=1e-12 * np.abs(sf_fixed.sfmatrix).max()
+    )
+    np.testing.assert_allclose(sf_balanced.yvec, sf_fixed.yvec, rtol=1e-9)
+    assert math.isclose(sf_balanced.get_frac_excitation_tot(), sf_fixed.get_frac_excitation_tot(), rel_tol=1e-9)
+    assert math.isclose(sf_balanced.get_frac_ionisation_tot(), sf_fixed.get_frac_ionisation_tot(), rel_tol=1e-9)
+    assert math.isclose(sf_balanced.get_frac_heating(), sf_fixed.get_frac_heating(), rel_tol=1e-9)
+    assert math.isclose(sf_balanced.get_frac_sum(), 1.0, rel_tol=1e-9)
+    for transitionkey in transitions:
+        ratecoeff = sf_balanced.get_excitation_ratecoeff(8, 2, transitionkey)
+        assert ratecoeff > 0.0
+        assert math.isclose(ratecoeff, sf_fixed.get_excitation_ratecoeff(8, 2, transitionkey), rel_tol=1e-9)
+
+
+def test_verbose_output_counts_the_dropped_transitions(capsys: pytest.CaptureFixture[str]) -> None:
+    # The count of the transitions above emax_ev uses the comparison of the filter. For a Decimal column
+    # and an emax_ev of 100.3 eV, a comparison of the Series with the numpy float raised an error.
+    levels = pl.DataFrame(
+        {"levelindex": [0, 1, 2, 3, 4], "energy_ev": [0.0, 0.5, 4.0, 200.0, 0.5], "g": [1.0, 3.0, 5.0, 7.0, 3.0]}
+    )
+    transitions = pl.DataFrame(
+        {
+            "lower": [0, 0, 0, 1],
+            "upper": [1, 2, 3, 4],
+            "A": [1e6, 1e8, 1e8, 1e6],
+            "collstr": [-1.0, -1.0, -1.0, -1.0],
+            "forbidden": [0, 0, 0, 0],
+            "epsilon_trans_ev": [0.5, 4.0, 200.0, 0.0],
+            "lower_g": [1.0, 1.0, 1.0, 3.0],
+            "upper_g": [3.0, 5.0, 7.0, 3.0],
+        }
+    ).with_columns(pl.col("epsilon_trans_ev").cast(pl.Decimal(10, 4)))
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100.3, npts=100, verbose=True)
+    sf.set_temperature(TEMPERATURE)
+    sf.set_atomic_data(adata_polars=_level_table(levels, transitions))
+    sf.add_ion_excitation(8, 2, n_ion=N_ION)
+    assert sf.excitationlists[8, 2].keys() == {(0, 1), (0, 2)}
+    assert (
+        "dropped 1 transition(s) above emax_ev=100.3 eV and 1 with an energy of zero or less for Z=8 ion_stage 2"
+        " (2 in the energy range)"
+    ) in capsys.readouterr().out
+
+
+def test_internal_level_data_includes_the_transitions_below_emin() -> None:
+    # Fe II at 6000 K has 44 active transitions below 1 eV in the internal database, with the default level
+    # limits. Without them, the excitation fraction was 0.26615.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=1000, npts=512)
-    sf.set_temperature(6000)
+    sf.set_temperature(TEMPERATURE)
     sf.add_ionisation(26, 2, 1e10)
     sf.add_ion_excitation(26, 2)
     sf.override_n_e(1e7)

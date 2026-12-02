@@ -145,7 +145,14 @@ those defaults.
 
 With `use_collstrengths=False`, the solver excludes forbidden transitions from the level data.
 The solver also excludes transitions whose cross section is zero at every energy grid point.
+It also excludes transitions with an energy above `emax_ev`, and transitions with an energy of zero or less.
 Excluded transitions have no key in `excitationlists`.
+
+The solver keeps the transitions with an energy above zero and below `emin_ev`, because an electron above
+`emin_ev` can drive them. ARTIS excludes each transition with an energy below its lower grid limit `SF_EMIN`
+of 0.1 eV ([artis-mcrt/artis#459](https://github.com/artis-mcrt/artis/pull/459)). On the default grid, the
+solver thus gives rate coefficients to fine-structure transitions that ARTIS excludes, for example 8
+transitions of Fe II.
 
 ### 3. Add the elements
 
