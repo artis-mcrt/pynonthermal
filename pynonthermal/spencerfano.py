@@ -3249,12 +3249,12 @@ class SpencerFanoSolver:
         but the error of the term in the range can stay almost 100 %. If the threshold is the energy
         loss, the range starts at E = 0 and is narrower than one grid interval.
 
-        If deltaen is larger than emin_ev, the range holds all E from 0 to emin_ev for most of these
-        terms. Their sum is then too small at each E up to emin_ev. If each threshold is the energy
-        loss, no term has this error at an E larger than deltaen. A cross section can also start above
-        the energy loss. Then the term is too large if E plus the energy loss is between the last middle
-        energy below the threshold and the threshold. There the term is positive, but the cross section
-        is zero.
+        If deltaen is larger than emin_ev, the range holds all E from 0 to emin_ev for about a fraction
+        1 - emin_ev / deltaen of these terms. Their sum is then too small at each E up to emin_ev. If each
+        threshold is the energy loss, no term has this error at an E larger than deltaen. A cross section
+        can also start above the energy loss. Then the term is too large if E plus the energy loss is
+        between the last middle energy below the threshold and the threshold. There the term is positive,
+        but the cross section is zero.
         """
         # both this method and calculate_frac_heating() read yvec, which exists only after solve()
         self._require_solved()
