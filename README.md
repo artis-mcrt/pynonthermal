@@ -350,8 +350,8 @@ The solution depends on the ion densities, so `solve()` iterates. It solves the 
 densities from the balance and the free electron density from charge neutrality, and repeats until the
 ionisation rate coefficients agree to `balance_tol`. Typical cases converge in about 5 to 15 iterations.
 A `RuntimeError` reports a balance that did not converge within 100. `sf.balance_iterations` says how
-many it took. A `ValueError` reports a balance whose trial step in the last iteration gave a free
-electron density at or above the limit of `emin_ev`.
+many it took. A `ValueError` reports a balance whose last trial step gave a free electron density at
+or above the limit of the loss function at `emin_ev`.
 
 Points to note:
 
