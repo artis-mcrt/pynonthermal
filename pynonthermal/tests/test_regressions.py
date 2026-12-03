@@ -12,6 +12,7 @@ The comments cite these publications by their labels:
 """
 
 import contextlib
+import functools
 import itertools
 import json
 import math
@@ -863,12 +864,14 @@ def test_custom_ionisation_channel_matches_the_builtin_path() -> None:
     ):
         sf_builtin.add_ionisation(Z, ion_stage, n_ion=n_ion)
         for shell in shells:
+            # a function, as the built-in path has. The first column above the potential also has the cross
+            # section between the potential and its grid point. The solver interpolates an array there.
             sf_custom.add_ionisation_channel(
                 Z,
                 ion_stage,
                 n_ion=n_ion,
                 ionpot_ev=float(shell["ionpot_ev"]),
-                xs_vec=pynonthermal.collion.get_arxs_array_shell(sf_custom.engrid_mid, shell),
+                xs_vec=functools.partial(pynonthermal.collion.get_arxs_array_shell, shell=shell),
             )
 
         assert sf_custom.sfmatrix.tobytes() == sf_builtin.sfmatrix.tobytes()
