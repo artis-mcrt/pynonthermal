@@ -45,17 +45,20 @@ def test_n_e_just_above_a_threshold_agrees_with_the_source(npts: int, autoionisa
 
 
 @pytest.mark.parametrize("autoionisation", [False, True])
-def test_n_e_interpolates_the_product_above_a_threshold(autoionisation: bool) -> None:
+@pytest.mark.parametrize("xs_start_ev", [THRESHOLD_EV, 11.2])
+def test_n_e_interpolates_the_product_above_the_energy_loss(xs_start_ev: float, autoionisation: bool) -> None:
     # The electron of N(1 eV) comes from 11 eV. The two middle energies around it (10.5 eV and 11.5 eV)
-    # are above the threshold, so the product of y and the cross section has a linear interpolation.
+    # are above the energy loss of 10 eV, so the product of y and the cross section has a linear
+    # interpolation. If the cross section starts at 11.2 eV, its zero at 10.5 eV is a value of the cross
+    # section. The rule for the zero below the energy loss gave 2 times the interpolated value there.
     with pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=102, npts=102) as sf:
-        xs_vec = np.where(sf.engrid_mid >= THRESHOLD_EV, 1e-15 / sf.engrid_mid, 0.0)
+        xs_vec = np.where(sf.engrid_mid >= xs_start_ev, 1e-15 / sf.engrid_mid, 0.0)
         _add_channel(sf, xs_vec, autoionisation)
         sf.override_n_e(1e8)
         sf.solve(deposition_ev_per_s_per_cm3=DEPOSITION)
 
         arr_product = sf.yvec * xs_vec
         # The product changes between the two energies, so the test detects a value with no interpolation.
-        assert abs(arr_product[10] / arr_product[9] - 1.0) > 5e-3
+        assert abs(arr_product[10] - arr_product[9]) > 5e-3 * arr_product[10]
         expected = N_ION * float(np.interp(11.0, sf.engrid_mid, arr_product))
         assert sf.calculate_N_e(1.0) == pytest.approx(expected, rel=1e-9)

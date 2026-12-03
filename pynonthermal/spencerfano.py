@@ -3243,16 +3243,17 @@ class SpencerFanoSolver:
 
         For an excitation or an autoionisation, the method interpolates the product of y and the cross
         section between the middle energies (engrid_mid). The cross section of the grid is zero at
-        each middle energy below the threshold. Between the last of these energies and the next middle
+        each middle energy below the energy loss. Between the last of these energies and the next middle
         energy, the method does not interpolate. It uses the product at the next middle energy, because
-        a cross section usually starts with a step at the threshold. If a cross section increases from
-        zero at the threshold, the term there is too large.
+        a cross section usually starts with a step at the energy loss. If a cross section increases from
+        zero at the energy loss, the term there is too large.
 
-        A custom cross section can start above the energy loss. Then E plus the energy loss can be below
-        the threshold, where the true term is zero. But above the last middle energy below the threshold,
-        the method gives the full product at the next middle energy. A linear interpolation from zero
-        gives only a part of this false term, e.g. one half in the centre between the two energies. A
-        larger npts makes the range of the false term smaller, but it does not remove the term.
+        A custom cross section can start above the energy loss. The method then interpolates the product
+        from the zero at the last middle energy below the start. Thus the term is too large just below the
+        start, where the true term is zero. The term is too small just above a step at the start. If the
+        energy loss and the start are between the same two middle energies, the method gives the full
+        product below the start. That false term is larger, e.g. by a factor of 2 in the centre between the
+        two energies.
         """
         # both this method and calculate_frac_heating() read yvec, which exists only after solve()
         self._require_solved()
@@ -3281,6 +3282,8 @@ class SpencerFanoSolver:
         e_mid_min = float(self.engrid_mid[0])
         deltaen = float(self.deltaen)
         lastindex = len(self.engrid) - 2
+        # the energy loss of the channel of the next y_times_xs() call. Set it before each call.
+        loss_ev = 0.0
 
         def y_times_xs(en_ev: float, xsvec: npt.NDArray[np.float64]) -> float:
             # the product of y and a cross section at an energy of the grid range, or zero outside the
@@ -3288,12 +3291,13 @@ class SpencerFanoSolver:
             # intervals (engrid_mid). This function interpolates the product linearly between these
             # energies. Below the first middle energy, the values of the first grid interval apply.
             #
-            # The cross section is zero at each middle energy below the threshold. That zero is not the
-            # value at the threshold, because each built-in cross section of an excitation starts with a
+            # The cross section is zero at each middle energy below the energy loss. That zero is not the
+            # value at the energy loss, because each built-in cross section of an excitation starts with a
             # step. Above the last such energy, this function thus uses the product at the next middle
             # energy. A linear interpolation from the zero gave a term that was too small just above the
-            # threshold. If deltaen is much larger than emin_ev, most terms had this error at each E up to
-            # emin_ev.
+            # energy loss. If deltaen is much larger than emin_ev, most terms had this error at each E up
+            # to emin_ev. A zero at or above the energy loss is a value of a custom cross section, so the
+            # function interpolates from it.
             #
             # The product is the quantity of the matrix, as in _get_y_weighted_by_xs(). Below a
             # threshold, y does not have the loss of that channel. At a low free electron density, y can
@@ -3310,8 +3314,8 @@ class SpencerFanoSolver:
             pos = max((en_ev - e_mid_min) / deltaen, 0.0)
             i = min(int(pos), lastindex)
             weight = pos - i
-            if weight > 0.0 and xsvec[i] == 0.0:
-                # the cross section starts in this interval, so use the product at the upper energy
+            if weight > 0.0 and xsvec[i] == 0.0 and self.engrid_mid[i] < loss_ev:
+                # the energy loss is in this interval, so use the product at the upper energy
                 weight = 1.0
             product_lower = self.yvec[i] * xsvec[i]
             return float(product_lower + weight * (self.yvec[i + 1] * xsvec[i + 1] - product_lower))
@@ -3322,6 +3326,7 @@ class SpencerFanoSolver:
 
             transitions = self.excitationlists.get((Z, ion_stage), {})
             for trans in transitions.values():
+                loss_ev = trans.epsilon_trans_ev
                 # Interpolate the product of y and the cross section at energy_ev + epsilon_trans_ev (see
                 # y_times_xs()). The two ionisation integrals below also use values between the grid
                 # points. Do not snap down to the grid point under that energy.
@@ -3337,6 +3342,7 @@ class SpencerFanoSolver:
                 ionpot_ev = channel.ionpot_ev
 
                 if channel.autoionisation:
+                    loss_ev = ionpot_ev
                     # the primary loses exactly ionpot_ev, so the channel enters like the excitation
                     # term above, with the ion population as the level population, and it has no
                     # secondary integrals. The cross section comes from the grid array, as for an
