@@ -38,16 +38,24 @@ repos:
           - id: ruff-format
 
     - repo: https://github.com/astral-sh/uv-pre-commit
-      rev: 0.13.10
+      rev: 0.13.12
       hooks:
           - id: uv-sync
             args: [--locked, --all-extras]
 
-    - repo: https://github.com/astral-sh/ty-pre-commit
-      rev: v0.0.112
+    # The ty-pre-commit hook installs its own uv. That uv is older than the uv that pyproject.toml
+    # requires, so this local hook installs a sufficient uv. The ty version comes from uv.lock.
+    - repo: local
       hooks:
           - id: ty
             name: ty
+            language: python
+            additional_dependencies: [uv>=0.13.12]
+            entry: uv run --locked -- ty check
+            types_or: [python, pyi, jupyter]
+            pass_filenames: false
+            always_run: true
+            require_serial: true
 
 ci:
     skip: [ty]
