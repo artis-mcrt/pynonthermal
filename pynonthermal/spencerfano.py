@@ -80,7 +80,8 @@ BALANCE_MIXING_WEIGHT: float = 2.0 / 3.0
 
 # The maximum number of iterations of the ionisation balance in solve(). With the acceleration below,
 # a case that needs more than a few tens of iterations has a problem that more iterations would not
-# fix, so solve() raises a RuntimeError instead.
+# fix, so solve() raises a RuntimeError instead. If the last trial step gives a free electron density at or
+# above the limit of the loss function, the error is a ValueError (see BALANCE_N_E_LIMIT_RTOL).
 BALANCE_MAXITER: int = 100
 
 # Anderson acceleration of the fixed-point map in ln(rate coefficient): Walker, H. F., & Ni, P. (2011),
@@ -96,6 +97,19 @@ BALANCE_ANDERSON_MAX_LN_STEP: float = 5.0
 # The first solve multiplies the ionised populations by this ratio until the free electron density is
 # below the limit of the loss function.
 BALANCE_SEED_STAGE_RATIO: float = 1e-2
+
+# The reduced steps of the ionisation balance stop when the free electron density is this close to the limit of
+# the loss function. The value is relative to the limit. Each reduced step halves the distance to the limit, so
+# about 40 steps reach this distance. The trial step is then still at or above the limit, and solve() raises a
+# ValueError. The bisection of charge neutrality gives the density to about 1e-14. A smaller value lets a rounding
+# error put the density at the limit.
+BALANCE_N_E_LIMIT_RTOL: float = 1e-12
+
+# The balance adds the change of each population to the matrix. Each addition leaves a rounding residue of
+# about the machine precision times the larger of the old and the new population. If a new population is less
+# than this fraction of the sum of those populations since the last fill, the balance fills the matrix again
+# from the records. The relative error of the matrix terms of the stage then stays below about 1e-10.
+BALANCE_REBUILD_POPULATION_RATIO: float = 1e-6
 
 # The memory [bytes] that the unit matrices of the balanced stages can use (see
 # SpencerFanoSolver._get_stage_matrix()). A unit matrix makes an iteration of the balance two to three
@@ -510,6 +524,9 @@ class SpencerFanoSolver:
     sfmatrix: npt.NDArray[np.float64]
     # True when sfmatrix does not hold the records of the solver (see _rebuild_sfmatrix())
     _sfmatrix_stale: bool
+    # for each balanced stage, the sum of the larger population of each change since the last fill of sfmatrix
+    # from the records (see _set_balanced_populations())
+    _sfmatrix_population_scales: dict[tuple[int, int], float]
     # the number of fills of sfmatrix that have started, so that a failed add call knows if it wrote to the matrix
     _sfmatrix_writes: int
     adata_polars: pl.DataFrame | None
@@ -688,6 +705,7 @@ class SpencerFanoSolver:
 
         self.sfmatrix = np.zeros((npts, npts))
         self._sfmatrix_stale = False
+        self._sfmatrix_population_scales = {}
         self._sfmatrix_writes = 0
 
     @property
@@ -869,6 +887,8 @@ class SpencerFanoSolver:
                     self.ionpopdict[(Z, ion_stage)], channel, cache=Z in self._balanced_elements
                 )
         self._sfmatrix_stale = False
+        # the matrix holds each population with no residue of an earlier population
+        self._sfmatrix_population_scales = {}
 
     def set_temperature(self, temperature: float) -> None:
         """Set the temperature in K for the LTE populations of the excitation levels.
@@ -2555,14 +2575,43 @@ class SpencerFanoSolver:
         # move the ions of one balanced element to new populations. Both matrix fills are linear
         # in the population, so adding the change of each population keeps the matrix equal to the
         # fixed contributions plus the current ionpopdict contributions of the balanced ions, with
-        # no copy of the matrix. The rounding residue is of the order of the machine precision
-        # times the largest population that was applied.
+        # no copy of the matrix. Each addition leaves a rounding residue of about the machine precision
+        # times the population. A large decrease of a population thus needs a new fill of the matrix
+        # from the records (see BALANCE_REBUILD_POPULATION_RATIO).
         if self._sfmatrix_stale:
-            # an earlier fill stopped part-way, so the matrix does not hold the records (see _rebuild_sfmatrix()).
-            # Only the records change, and the next fill of the whole matrix adds the new populations.
+            # the matrix does not hold the records, because a fill stopped part-way or a population lost its
+            # precision (see _rebuild_sfmatrix()). Only the records change, and the next fill of the whole matrix
+            # adds the new populations.
             self._set_balanced_records(element, populations)
             return
         Z = element.Z
+        # The rounding residue of a stage is about the machine precision times the sum of the larger population of
+        # each change since the last fill. A new population that is much smaller than that sum has no precision in
+        # the matrix. After a decrease of O II from 5.7e7 to 6.9e-13 cm^-3, the residue was larger than the terms
+        # of the new population. The energy sum was then 0.77.
+        precision_lost = False
+        for ion_stage in element.ion_stages:
+            if self.heating_only_approximation or not (
+                self._ionisation_channels.get((Z, ion_stage), []) or element.excitation_unit_bands.get(ion_stage, {})
+            ):
+                # the stage has no terms in the matrix, so its population has no residue there
+                continue
+            n_old = self.ionpopdict[(Z, ion_stage)]
+            n_new = populations[ion_stage]
+            # the last fill gave the terms of n_old, and each change adds the larger of the two populations
+            population_sum = self._sfmatrix_population_scales.get((Z, ion_stage), n_old)
+            if n_new != n_old:
+                population_sum += max(n_old, n_new)
+            self._sfmatrix_population_scales[Z, ion_stage] = population_sum
+            if n_new < BALANCE_REBUILD_POPULATION_RATIO * population_sum:
+                precision_lost = True
+        if precision_lost:
+            # The next _solve_matrix() fills the matrix from the records, so one fill holds the changes of every
+            # element. The flag comes before the records, so an interrupt of the record update also leads to that
+            # fill.
+            self._sfmatrix_stale = True
+            self._set_balanced_records(element, populations)
+            return
         deltas = {
             ion_stage: populations[ion_stage] - self.ionpopdict[(Z, ion_stage)] for ion_stage in element.ion_stages
         }
@@ -2735,8 +2784,10 @@ class SpencerFanoSolver:
             an element with recomb_ratecoeffs. The iteration stops when the rate coefficients from
             the solution agree with the rate coefficients that gave the populations to this
             tolerance. A RuntimeError reports a balance that did not converge within
-            BALANCE_MAXITER iterations. After solve(), balance_iterations holds the number of
-            iterations that the balance took (zero without balanced elements).
+            BALANCE_MAXITER iterations. A ValueError reports a balance whose last trial step gave a
+            free electron density at or above the limit of the loss function at emin_ev. After
+            solve(), balance_iterations holds the number of iterations that the balance took (zero
+            without balanced elements).
 
         A solve() that raises keeps the last solution of the solver: its populations, its free
         electron density, its yvec, and its analysis. A solver without a solution keeps the
@@ -2859,10 +2910,17 @@ class SpencerFanoSolver:
             # return to the last solution. _solved is False here, so the matrix fill is open, and the
             # populations and the matrix return together. If a fill stopped part-way, only the populations
             # return (see _set_balanced_populations()), and the next solve() fills the matrix again.
+            stale_before = self._sfmatrix_stale
             for element in self._balanced_elements.values():
                 self._set_balanced_populations(element, state["populations"][element.Z])
                 element.ratecoeffs_per_deposition = state["ratecoeffs"][element.Z]
-            self.__dict__.update(attributes)
+            try:
+                if self._sfmatrix_stale and not stale_before:
+                    # A population of the solution lost its precision in the matrix, so the matrix gets a new fill.
+                    # The solution returns also if this fill stops. The next solve() then fills the matrix.
+                    self._rebuild_sfmatrix()
+            finally:
+                self.__dict__.update(attributes)
         else:
             # no solution to return to. The populations of the last iteration stay for a diagnosis, and
             # only the free electron density of the caller returns.
@@ -2872,6 +2930,9 @@ class SpencerFanoSolver:
 
     def _solve_matrix(self) -> None:
         # solve the matrix equation at the current populations and free electron density, and set yvec
+        if self._sfmatrix_stale:
+            # a fill stopped part-way, or a population lost its precision (see _set_balanced_populations())
+            self._rebuild_sfmatrix()
         n_e = self.get_n_e()
         if n_e <= 0.0:
             # without free electrons there is no thermal loss channel, so electrons below the lowest
@@ -2930,16 +2991,20 @@ class SpencerFanoSolver:
                     )
                     raise ValueError(msg)
 
+        # The loss function is valid only below this free electron density (see _solve_matrix()).
+        n_e_limit = _get_n_e_limit(float(self.engrid[0]))
         # a first solve has no ionisation rates yet, so one solution at the provisional populations
         # gives them. A later solve starts from the rates of the last solution: at fixed populations
-        # the rates are proportional to the deposition rate density.
-        if any(element.ratecoeffs_per_deposition is None for element in elements):
+        # the rates are proportional to the deposition rate density. The populations of a solution with
+        # override_n_e() do not have to be charge neutral, so they can give a density at or above the limit.
+        # Then a later solve also starts again with the seed below.
+        start_again = self._n_e_override is None and self.calculate_free_electron_density() >= n_e_limit
+        if start_again or any(element.ratecoeffs_per_deposition is None for element in elements):
             if self._n_e_override is None:
                 # The provisional populations of a dense gas can put the free electron density above
                 # the limit of the loss function. Only the ions above the lowest stage of a balanced
                 # element can move, so the density has a part that stays and a part that the seed can
                 # reduce. The fixed populations and an explicit free electron density do not change.
-                n_e_limit = _get_n_e_limit(float(self.engrid[0]))
                 n_e_seed = sum(
                     (ion_stage - element.ion_stages[0]) * self.ionpopdict[(element.Z, ion_stage)]
                     for element in elements
@@ -2959,7 +3024,7 @@ class SpencerFanoSolver:
                         self._set_balanced_populations(element, populations)
             self._solve_matrix()
             for element in elements:
-                if element.ratecoeffs_per_deposition is None:
+                if start_again or element.ratecoeffs_per_deposition is None:
                     element.ratecoeffs_per_deposition = self._balanced_ratecoeffs_per_deposition(element)
 
         # the ionisation rate coefficients per unit deposition rate density that give the populations,
@@ -2979,6 +3044,8 @@ class SpencerFanoSolver:
             if Z not in self._balanced_elements
         )
 
+        # The populations of a trial step can give a density at or above n_e_limit when the solution is below
+        # it. The loop then takes a reduced step.
         max_residual = math.inf
         # the history of Anderson acceleration (Walker & Ni 2011) of the fixed-point map in ln(rate)
         history_x: list[npt.NDArray[np.float64]] = []
@@ -3005,19 +3072,63 @@ class SpencerFanoSolver:
                     n_e_fixed,
                     [(element.n_elem, element.ion_stages[0], cut_coeffs[element.Z]) for element in elements],
                 )
+            # the part of the trial step that the loop takes
+            step = 1.0
+            if self._n_e_override is None and n_e >= n_e_limit:
+                # The free electron density is linear in the populations. A part of the step from the
+                # current populations to the trial populations thus gives a density between the two. The
+                # reduced step ends half-way between the current density and the limit.
+                n_e_current = self.calculate_free_electron_density()
+                if iteration == BALANCE_MAXITER or n_e_current >= (1.0 - BALANCE_N_E_LIMIT_RTOL) * n_e_limit:
+                    # The reduced steps brought the density to the limit, or the loop has no iteration left. The
+                    # solution can be at the limit or above it. A solution very near the limit and below it can also
+                    # give this error.
+                    msg = (
+                        f"the ionisation balance did not converge in {iteration} iterations: the last trial step gave"
+                        f" a free electron density at or above {n_e_limit:.4e} cm^-3. That density is the limit of the"
+                        f" free-electron loss function at emin_ev ({self.engrid[0]} eV), where the Coulomb logarithm"
+                        " is zero. The solution can be at the limit or above it, or it can be very near the limit and"
+                        " below it. Raise emin_ev for a denser plasma. A solver with an earlier solution returns to"
+                        " it. Else the populations of the last iteration stay in ionpopdict, and they are not a"
+                        " solution."
+                    )
+                    raise ValueError(msg)
+                step = 0.5 * (n_e_limit - n_e_current) / (n_e - n_e_current)
             for element in elements:
                 fractions = get_ion_fractions_cuts(cut_coeffs[element.Z], n_e)
-                self._set_balanced_populations(
-                    element,
-                    {
-                        ion_stage: element.n_elem * frac
-                        for ion_stage, frac in zip(element.ion_stages, fractions, strict=True)
-                    },
-                )
+                populations = {
+                    ion_stage: element.n_elem * frac
+                    for ion_stage, frac in zip(element.ion_stages, fractions, strict=True)
+                }
+                if step < 1.0:
+                    populations = {
+                        ion_stage: (1.0 - step) * self.ionpopdict[(element.Z, ion_stage)] + step * n_trial
+                        for ion_stage, n_trial in populations.items()
+                    }
+                self._set_balanced_populations(element, populations)
 
             # the loss function takes n_e from ionpopdict (or the override), so the populations and the
             # loss term agree to machine precision whatever the tolerance of the root find
             self._solve_matrix()
+
+            if step < 1.0:
+                # The mixed rate coefficients did not give the populations of the matrix. The residual thus has
+                # no meaning for this step, and the history of the acceleration does not apply. The next
+                # iteration starts from the rate coefficients of this solution.
+                max_residual = math.inf
+                history_x.clear()
+                history_f.clear()
+                for element in elements:
+                    element.ratecoeffs_per_deposition = self._balanced_ratecoeffs_per_deposition(element)
+                    mixed_rates[element.Z] = {
+                        ion_stage: dict(rates) for ion_stage, rates in element.ratecoeffs_per_deposition.items()
+                    }
+                if self.verbose:
+                    print(
+                        f"  ionisation balance iteration {iteration}: the trial n_e {n_e:.4e} [/cm3] is at or above the"
+                        f" limit {n_e_limit:.4e} of the loss function. The step is {step:.3f} of the trial step."
+                    )
+                continue
 
             # the residual compares the rate coefficients that the new solution gives with the rate
             # coefficients that gave the populations in the matrix. At convergence the populations,
