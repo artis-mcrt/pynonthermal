@@ -954,9 +954,9 @@ def test_add_element_is_atomic() -> None:
 
 
 def test_saha_ion_fractions_of_a_cold_gas() -> None:
-    # below about 200 K every Boltzmann factor of oxygen underflows to zero, so the gas is entirely
-    # neutral and its free electron density is zero. The charge-neutral mode has no root to find
-    # there, and it must give the fractions instead of raising.
+    # below about 200 K the Saha ratio coefficient of O I is below the range of double precision.
+    # Then the gas is entirely neutral, and its free electron density is zero. The charge-neutral
+    # mode has no root to find there, but it must give the fractions and not raise an error.
     assert pynonthermal.ionbalance.get_saha_factor(100.0, 13.618, 9.0, 4.0) == 0.0
     fractions = pynonthermal.ionbalance.get_saha_ion_fractions(8, [1, 2, 3], 100.0, n_elem=1e10)
     assert fractions == {1: 1.0, 2: 0.0, 3: 0.0}
