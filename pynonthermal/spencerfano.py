@@ -3243,18 +3243,16 @@ class SpencerFanoSolver:
 
         For an excitation or an autoionisation, the method interpolates the product of y and the cross
         section between the middle energies (engrid_mid). The cross section of the grid is zero at
-        each middle energy below the threshold. If the cross section is greater than zero at the
-        threshold, its term in N(E) is thus too small in a range of E. In that range, E plus the energy
-        loss is between the threshold and the next middle energy. A larger npts makes the range smaller,
-        but the error of the term in the range can stay almost 100 %. If the threshold is the energy
-        loss, the range starts at E = 0 and is narrower than one grid interval.
+        each middle energy below the threshold. Between the last of these energies and the next middle
+        energy, the method does not interpolate. It uses the product at the next middle energy, because
+        a cross section usually starts with a step at the threshold. If a cross section increases from
+        zero at the threshold, the term there is too large.
 
-        If deltaen is larger than emin_ev, the range holds all E from 0 to emin_ev for about a fraction
-        1 - emin_ev / deltaen of these terms. Their sum is then too small at each E up to emin_ev. If each
-        threshold is the energy loss, no term has this error at an E larger than deltaen. A cross section
-        can also start above the energy loss. Then the term is too large if E plus the energy loss is
-        between the last middle energy below the threshold and the threshold. There the term is positive,
-        but the cross section is zero.
+        A custom cross section can start above the energy loss. Then E plus the energy loss can be below
+        the threshold, where the true term is zero. But above the last middle energy below the threshold,
+        the method gives the full product at the next middle energy. A linear interpolation from zero
+        gives only a part of this false term, e.g. one half in the centre between the two energies. A
+        larger npts makes the range of the false term smaller, but it does not remove the term.
         """
         # both this method and calculate_frac_heating() read yvec, which exists only after solve()
         self._require_solved()
@@ -3290,12 +3288,19 @@ class SpencerFanoSolver:
             # intervals (engrid_mid). This function interpolates the product linearly between these
             # energies. Below the first middle energy, the values of the first grid interval apply.
             #
+            # The cross section is zero at each middle energy below the threshold. That zero is not the
+            # value at the threshold, because each built-in cross section of an excitation starts with a
+            # step. Above the last such energy, this function thus uses the product at the next middle
+            # energy. A linear interpolation from the zero gave a term that was too small just above the
+            # threshold. If deltaen is much larger than emin_ev, most terms had this error at each E up to
+            # emin_ev.
+            #
             # The product is the quantity of the matrix, as in _get_y_weighted_by_xs(). Below a
             # threshold, y does not have the loss of that channel. At a low free electron density, y can
             # thus be much larger than y above the threshold. An interpolation of y and of the cross
             # section one by one multiplied that large y by the cross section above the threshold. The
-            # test in test_n_e_threshold.py shows this error. On its 101-point grid, N(0.1 eV) was 61
-            # times the value of a 9601-point grid.
+            # test in test_n_e_threshold.py shows this error. On its 102-point grid, N(0.1 eV) was 74
+            # times the correct value.
             #
             # This function does not call np.interp. It runs once for each transition at each call of
             # calculate_N_e(), and there the call overhead of np.interp costs more than the arithmetic.
@@ -3305,6 +3310,9 @@ class SpencerFanoSolver:
             pos = max((en_ev - e_mid_min) / deltaen, 0.0)
             i = min(int(pos), lastindex)
             weight = pos - i
+            if weight > 0.0 and xsvec[i] == 0.0:
+                # the cross section starts in this interval, so use the product at the upper energy
+                weight = 1.0
             product_lower = self.yvec[i] * xsvec[i]
             return float(product_lower + weight * (self.yvec[i + 1] * xsvec[i + 1] - product_lower))
 
