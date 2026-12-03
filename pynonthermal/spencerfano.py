@@ -651,10 +651,15 @@ class SpencerFanoSolver:
         # (0.1 keV for a 3 keV Emax) to match KF92
         source_spread_pts = math.ceil(npts / 30.0)
 
-        sourcevec[npts - source_spread_pts :] = 1.0 / (self.deltaen * source_spread_pts)
+        # The npts points of the grid are the limits of npts - 1 intervals, and emax_ev is the upper limit
+        # of the last one. The interval of the last column starts at emax_ev, so it has no source. Its row has
+        # a right-hand side of zero, so yvec is zero there, and each term of that column is zero. Thus the
+        # source, the cross sections, and the integrals of the analysis all end at emax_ev. With a source in
+        # the last column, a cross section that is zero up to emax_ev had an ionisation fraction of 0.25.
+        sourcevec[npts - 1 - source_spread_pts : npts - 1] = 1.0 / (self.deltaen * source_spread_pts)
 
         source_emin = self.engrid[np.flatnonzero(sourcevec)[0]]
-        source_emax = self.engrid[np.flatnonzero(sourcevec)[-1]]
+        source_emax = self.engrid[np.flatnonzero(sourcevec)[-1]] + self.deltaen
 
         # integral of the source from each energy to the top of the grid: the right-hand side
         # of the integral form of the degradation equation (KF92 equation 7)
@@ -2194,6 +2199,13 @@ class SpencerFanoSolver:
         ionisation fraction counts ionpot_ev - auger_electron_energy_ev per ionisation. The Auger
         electrons return the rest to the electrons of the plasma.
 
+        A direct ionisation must have ionpot_ev below the start of the last grid interval, engrid[-2]. The
+        column of the grid interval that contains the potential has no cross section, and no electron is above
+        emax_ev. Thus a potential in the last grid interval gives a ValueError. A built-in shell of
+        add_ionisation() in that grid interval has no ionisation and no error, as a built-in shell above emax_ev.
+        An autoionisation channel with ionpot_ev above engrid_mid[-2] also has no ionisation and no error,
+        because only the column above emax_ev has a cross section.
+
         The option use_km1993_auger of the solver has no effect on a channel of this method. With
         that option, a built-in subshell with Auger data already holds its Auger decay. Do not add a
         channel here for the Auger decay of the same subshell. If you do, the solver counts those
@@ -2218,6 +2230,24 @@ class SpencerFanoSolver:
             msg = (
                 f"ionpot_ev ({ionpot_ev} eV) is above the top of the energy grid"
                 f" ({self.engrid[-1]} eV), so no electron the solver represents can ionise this channel"
+            )
+            raise ValueError(msg)
+
+        # IonisationChannel.from_xs() checks autoionisation and ionpot_ev later. The check below needs a bool. It
+        # also compares float(ionpot_ev), which is the value that the channel keeps. Else a value that float()
+        # rounds to the start of the last interval passed the check, and the channel was inert.
+        autoionisation = _check_bool(autoionisation, "autoionisation")
+        if not autoionisation and not _is_bool(ionpot_ev) and self.engrid[-2] <= float(ionpot_ev) <= self.engrid[-1]:
+            # A direct ionisation has no cross section in the column of the interval that contains ionpot_ev, or
+            # that starts at it (see IonisationChannel.from_xs()). For a potential in the last interval, only the
+            # column above emax_ev can have a cross section. That column has no electrons (see sourcevec in
+            # __init__()), so the channel would be inert, as a channel above the top of the grid.
+            msg = (
+                f"ionpot_ev ({ionpot_ev} eV) of a direct ionisation is in the last interval of the energy grid"
+                f" ({self.engrid[-2]} to {self.engrid[-1]} eV). That interval has no cross section, and no electron"
+                " is above the top of the energy grid, so no electron can ionise this channel. Use an energy grid"
+                " with ionpot_ev below the start of its last interval. For example, use a larger emax_ev, or more"
+                " points if ionpot_ev is below emax_ev."
             )
             raise ValueError(msg)
 
@@ -2998,7 +3028,7 @@ class SpencerFanoSolver:
                     msg = (
                         "the non-thermal ionisation rate of the neutral stage of every balanced element is zero, so"
                         " the free electron density is zero. The cross sections of those stages are zero at every"
-                        f" energy of the grid (emax_ev is {self.engrid[-1]} eV)."
+                        f" energy of the grid below emax_ev ({self.engrid[-1]} eV)."
                     )
                     raise ValueError(msg)
                 n_e = solve_charge_neutral_n_e_cuts(
@@ -3023,7 +3053,7 @@ class SpencerFanoSolver:
             # coefficients that gave the populations in the matrix. At convergence the populations,
             # yvec, and the matrix agree, and the flux across every cut is zero to the tolerance.
             # The same loop mixes the rate coefficients in log space for the next iteration. A zero
-            # rate coefficient comes from a zero cross section on the grid, so it stays zero.
+            # rate coefficient comes from a zero cross section on the grid below emax_ev, so it stays zero.
             max_residual = 0.0
             # the rate coefficients that are greater than zero, as (rates_mixed, n_ejected), with
             # ln(old) and ln(new)
@@ -3091,7 +3121,7 @@ class SpencerFanoSolver:
                         )
                         _warn(
                             f"the non-thermal ionisation rate of Z={element.Z} ion_stage {ion_stage} is zero"
-                            f"{consequence} Its cross sections are zero at every energy of the grid."
+                            f"{consequence} Its cross sections are zero at every energy of the grid below emax_ev."
                         )
                 break
         else:
@@ -3281,6 +3311,7 @@ class SpencerFanoSolver:
         e_max = float(self.engrid[-1])
         e_mid_min = float(self.engrid_mid[0])
         deltaen = float(self.deltaen)
+        # the last interval below e_max. The interval of the last column is above e_max, and yvec is zero there.
         lastindex = len(self.engrid) - 2
         # the energy loss of the channel of the next y_times_xs() call. Set it before each call.
         loss_ev = 0.0
@@ -3312,7 +3343,10 @@ class SpencerFanoSolver:
             if not e_min <= en_ev <= e_max:
                 return 0.0
             pos = max((en_ev - e_mid_min) / deltaen, 0.0)
-            i = min(int(pos), lastindex)
+            i = int(pos)
+            if i >= lastindex:
+                # above the middle of the last interval below e_max, the values of that interval apply
+                return float(self.yvec[lastindex] * xsvec[lastindex])
             weight = pos - i
             if weight > 0.0 and xsvec[i] == 0.0 and self.engrid_mid[i] < loss_ev:
                 # the energy loss is in this interval, so use the product at the upper energy
@@ -3403,19 +3437,21 @@ class SpencerFanoSolver:
                         ionpot_ev=ionpot_ev,
                         J=J,
                     )
-                    # the rest is smooth on the scale of J, so y comes from the solution and the
-                    # cross section from the on-grid array of the channel, with no new evaluation. The
-                    # last point is E_max, which is half-way between the last two energies of engrid_mid,
-                    # so the mean of the last two values is the linear interpolation there. With the last
-                    # energy of engrid_mid as the end, N(E) had half an interval too much, and a step at
-                    # the energy where this integral becomes empty.
+                    # the rest is smooth on the scale of J, so y comes from the solution, and the
+                    # cross section from the array of the channel. The last point is E_max, which is half
+                    # an interval above the last energy of engrid_mid below it. The interval of the last
+                    # column is above E_max, and it has no electrons (see sourcevec in __init__). At E_max,
+                    # the channel gives the cross section, and _get_y_weighted_by_xs() gives y, as in the
+                    # sub-grid above. Thus y is zero there if xs_grid[-2] is zero. With xs_grid[-2] at E_max,
+                    # a function cross section gave a step in N(E) where the sub-grid reaches E_max.
                     if stopindex < len(self.engrid) - 1:
+                        arr_e_max = np.array([e_max])
                         N_e_ion += self._integrate_shell_secondaries(
                             arr_e_p=np.append(self.engrid_mid[stopindex:-1], e_max),
-                            arr_y=np.append(self.yvec[stopindex:-1], 0.5 * (self.yvec[-2] + self.yvec[-1])),
-                            arr_xs=np.append(
-                                channel.xs_grid[stopindex:-1], 0.5 * (channel.xs_grid[-2] + channel.xs_grid[-1])
+                            arr_y=np.append(
+                                self.yvec[stopindex:-1], self._get_y_weighted_by_xs(channel.xs_grid, arr_e_max)
                             ),
+                            arr_xs=np.append(channel.xs_grid[stopindex:-1], channel.evaluate_xs(arr_e_max)),
                             e_s=energy_ev,
                             ionpot_ev=ionpot_ev,
                             J=J,
@@ -3437,9 +3473,11 @@ class SpencerFanoSolver:
         # y is much larger than the y above it, and a linear interpolation of y spread it over the bin.
         # The heating of N(E) was then 2.6 times too large at x_e = 1e-6.
         # the solution and the cross section of the grid are at engrid_mid. Below the first of these energies,
-        # the values of the first interval apply.
-        xs_interp = np.interp(arr_en_ev, self.engrid_mid, xs_grid, right=0.0)
-        y_xs_interp = np.interp(arr_en_ev, self.engrid_mid, self.yvec * xs_grid, right=0.0)
+        # the values of the first interval apply. Above the last of these energies below emax_ev, the values of
+        # the last interval below emax_ev apply. The interval of the last column is above emax_ev, and yvec is
+        # zero there.
+        xs_interp = np.interp(arr_en_ev, self.engrid_mid[:-1], xs_grid[:-1])
+        y_xs_interp = np.interp(arr_en_ev, self.engrid_mid[:-1], self.yvec[:-1] * xs_grid[:-1])
         return np.divide(y_xs_interp, xs_interp, out=np.zeros_like(xs_interp), where=xs_interp > 0.0)
 
     def _band_energy_below_e0(self, xs_vec: npt.NDArray[np.float64], epsilon_ev: float) -> float:
@@ -4165,15 +4203,17 @@ class SpencerFanoSolver:
         else:
             ax = axis
 
+        # yvec[j] is the solution at the middle of grid interval j. The interval of the last column is above
+        # emax_ev, and yvec is zero there, so the plot ends at the last interval below emax_ev.
+        arr_en_ev = self.engrid_mid[:-1]
         if en_y_on_d_en:
-            arr_y = np.log10(self.yvec * self.engrid_mid)
+            arr_y = np.log10(self.yvec[:-1] * arr_en_ev)
             ax.set_ylabel(r"log(E y(E))", fontsize=fs)
         else:
-            arr_y = np.log10(self.yvec)
+            arr_y = np.log10(self.yvec[:-1])
             ax.set_ylabel(r"log y [y (e$^-$ / cm$^2$ / s / eV)]", fontsize=fs)
 
-        # yvec[j] is the solution at the middle of grid interval j
-        ax.plot(self.engrid_mid, arr_y, marker="None", lw=1.5, color="black")
+        ax.plot(arr_en_ev, arr_y, marker="None", lw=1.5, color="black")
         # axes[0].plot(engrid, np.log10(yvec), marker="None", lw=1.5, color='black')
         # axes[0].set_ylabel(r'log y(E) [s$^{-1}$ cm$^{-2}$ eV$^{-1}$]', fontsize=fs)
         # axes[0].set_ylim(bottom=15.5, top=19.)
@@ -4230,11 +4270,15 @@ class SpencerFanoSolver:
 
         E_0 = self.engrid[0]
 
-        d_etaion_by_d_en_vec = self.get_d_etaion_by_d_en_vec()
+        # The interval of the last column is above emax_ev, and yvec is zero there. The curves end at the last
+        # interval below emax_ev, as in plot_yspectrum(). With the last column, each curve decreased to zero at
+        # engrid_mid[-1]. At emax_ev, the right limit of the axes, it had half of its value at engrid_mid[-2].
+        arr_en_ev = self.engrid_mid[:-1]
+        d_etaion_by_d_en_vec = self.get_d_etaion_by_d_en_vec()[:-1]
 
-        d_etaexc_by_d_en_vec = self.get_d_etaexcitation_by_d_en_vec()
+        d_etaexc_by_d_en_vec = self.get_d_etaexcitation_by_d_en_vec()[:-1]
 
-        d_etaheat_by_d_en_vec = self.get_d_etaheating_by_d_en_vec()
+        d_etaheat_by_d_en_vec = self.get_d_etaheating_by_d_en_vec()[:-1]
 
         # The plot extends below E_0 to show where the channels stand there. Every ionisation threshold
         # is above E_0 (add_ionisation rejects any that are not), so that curve is genuinely zero;
@@ -4246,13 +4290,13 @@ class SpencerFanoSolver:
         engrid_low = np.arange(0.0, E_0, E_0 / 20.0, dtype=float)
         npts_low = len(engrid_low)
         # the three arrays are at the middle of each grid interval
-        engridfull = np.append(engrid_low, self.engrid_mid)
+        engridfull = np.append(engrid_low, arr_en_ev)
 
         detaymax = max(
             [
-                float(np.max(d_etaion_by_d_en_vec * self.engrid_mid)),
-                float(np.max(d_etaexc_by_d_en_vec * self.engrid_mid)),
-                float(np.max(d_etaheat_by_d_en_vec * self.engrid_mid)),
+                float(np.max(d_etaion_by_d_en_vec * arr_en_ev)),
+                float(np.max(d_etaexc_by_d_en_vec * arr_en_ev)),
+                float(np.max(d_etaheat_by_d_en_vec * arr_en_ev)),
             ]
         )
         ax.plot(
@@ -4277,8 +4321,8 @@ class SpencerFanoSolver:
             )
 
         ax.plot(
-            self.engrid_mid,
-            (d_etaheat_by_d_en_vec * self.engrid_mid) / detaymax,
+            arr_en_ev,
+            (d_etaheat_by_d_en_vec * arr_en_ev) / detaymax,
             marker="None",
             lw=1.5,
             color="C2",
