@@ -4,6 +4,7 @@ import math
 import sys
 from decimal import Decimal
 from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
@@ -121,12 +122,21 @@ def test_saha_factor_rejects_an_argument_outside_the_range_of_a_float() -> None:
     # Fraction(1, 10**400) is greater than zero, but it is 0.0 as a float. Then math.log() raised an error
     # that named no argument.
     small = Fraction(1, 10**400)
-    with pytest.raises(ValueError, match="double precision"):
+    with pytest.raises(ValueError, match="partfunc_upper must be greater than zero and finite as a double precision"):
         pynonthermal.ionbalance.get_saha_factor(1e4, 13.6, 2.0, small)  # ty: ignore[invalid-argument-type]
     # Decimal("1e400") is finite, but it is inf as a float. Two such partition functions gave nan.
     large = Decimal("1e400")
-    with pytest.raises(ValueError, match="double precision"):
+    with pytest.raises(ValueError, match="partfunc_lower must be greater than zero and finite as a double precision"):
         pynonthermal.ionbalance.get_saha_factor(6000.0, 13.6, large, large)  # ty: ignore[invalid-argument-type]
+
+    # float() raises an OverflowError for an int or a Fraction above the range of a float. That error names
+    # no argument, so the function gives the error of a value that is inf as a float.
+    for position, name in enumerate(("temperature", "ionpot_ev", "partfunc_lower", "partfunc_upper")):
+        for above_the_range in (10**400, Fraction(10**400)):
+            arguments: list[Any] = [1e4, 13.6, 2.0, 1.0]
+            arguments[position] = above_the_range
+            with pytest.raises(ValueError, match=f"{name} must be greater than zero and finite as a double precision"):
+                pynonthermal.ionbalance.get_saha_factor(*arguments)
 
 
 def test_saha_factor_with_a_float16_ionisation_potential() -> None:
