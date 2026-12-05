@@ -59,8 +59,8 @@ _N_BISECTION_STEPS: int = 100
 
 # the factor between two trials of the lower bracket when no exact lower bound exists. Each trial is
 # this fraction of the last trial, or of the upper bracket for the first trial. The trials fall until the
-# residual is at least zero there, and the search changes a trial that underflows to zero. The
-# populations are smooth in ln(n_e), so a wide bracket costs only steps.
+# residual is at least zero there. The populations are smooth in ln(n_e), so a wide bracket costs only
+# steps.
 _N_E_LOWER_BRACKET_FRACTION: float = 1e-60
 
 
@@ -261,16 +261,17 @@ def solve_charge_neutral_n_e(
 
     def checked_charge_density(n_e: float) -> float:
         # the bisection needs the bounds of the charge density. A value outside them, or nan, gave a
-        # wrong root with no error. The tolerance allows the rounding of a sum of fractions. The value
-        # becomes a Python float, because NumPy compares a float32 value with a Python float in float32.
-        value = float(charge_density(n_e))
+        # wrong root with no error. The tolerance allows the rounding of a sum of fractions.
+        value = charge_density(n_e)
         if not charge_density_min * (1.0 - 1e-12) <= value <= charge_density_max * (1.0 + 1e-12):
             msg = (
                 f"charge_density({n_e}) is {value}, which is not between charge_density_min"
                 f" ({charge_density_min}) and charge_density_max ({charge_density_max})"
             )
             raise ValueError(msg)
-        return value
+        # the check runs before float(), which takes a string as a number. The result is a Python float,
+        # because NumPy calculates and compares a float32 value and a Python float in float32.
+        return float(value)
 
     def residual(n_e: float) -> float:
         return n_e_fixed + checked_charge_density(n_e) - n_e
@@ -289,14 +290,15 @@ def solve_charge_neutral_n_e(
         # solution. No lower bracket is necessary then.
         if residual(n_e_upper) >= 0.0:
             return n_e_upper
-        # As n_e falls, each population that can be ionised becomes fully ionised. Thus the charge density
-        # tends to a positive constant, and the residual turns positive at a small enough n_e. The
+        # As n_e falls, each population moves to the highest stage that it can reach. Thus the charge
+        # density tends to a positive constant, and the residual turns positive at a small enough n_e. The
         # exception is a charge density that is zero everywhere.
         n_e_lower = n_e_upper
         while True:
+            # here n_e_lower is the last trial, or the upper bracket before the first trial
             n_e_trial = n_e_lower * _N_E_LOWER_BRACKET_FRACTION
-            # A product that underflows to zero becomes the smallest normal double, if the last trial is
-            # above that double. Thus a trial can bracket each solution down to that double. A subnormal
+            # A product that underflows to zero becomes the smallest normal double, if n_e_lower is above
+            # that double. Thus a trial can bracket each solution down to that double. A subnormal
             # product stays a trial, because it can bracket a subnormal solution. The bisection in ln(n_e)
             # gives such a solution with less precision.
             if n_e_trial == 0.0 and n_e_lower > sys.float_info.min:
@@ -307,8 +309,10 @@ def solve_charge_neutral_n_e(
                 msg = "the charge-neutral free electron density is below the range of a double precision number"
                 raise ValueError(msg)
             charge_density_lower = checked_charge_density(n_e_lower)
-            # equality means that the trial is the solution, and the bisection then converges to the trial
-            if charge_density_lower >= n_e_lower:
+            # equality means that the trial is the solution
+            if charge_density_lower == n_e_lower:
+                return n_e_lower
+            if charge_density_lower > n_e_lower:
                 break
             if charge_density_lower <= 0.0:
                 msg = "the charge density is zero and no fixed ion is ionised, so the free electron density is zero"

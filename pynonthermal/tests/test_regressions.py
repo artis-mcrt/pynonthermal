@@ -1491,7 +1491,7 @@ def test_ionbalance_checks_and_edge_cases() -> None:
     ionbalance = pynonthermal.ionbalance
     # an iterator gave one stage, because the check used it up
     assert ionbalance.get_ion_fractions(iter([1e3, 1e2]), 1e2) == ionbalance.get_ion_fractions([1e3, 1e2], 1e2)  # ty: ignore[invalid-argument-type]
-    # the upper bracket is the root, so the solver needs no trial. The product 1e-270 * 1e-60 underflows here.
+    # the upper bracket is the root, and the function returns it before the first trial
     assert ionbalance.solve_charge_neutral_n_e_ratios(0.0, [(1e-270, 1, [1e-3])]) == 1e-270
     with pytest.raises(ValueError, match="the lowest ion stage must be an integer"):
         ionbalance.solve_charge_neutral_n_e_ratios(0.0, [(1e6, 1.5, [1e5])])  # ty: ignore[invalid-argument-type]
