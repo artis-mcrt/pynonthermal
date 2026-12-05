@@ -61,7 +61,7 @@ def test_n_e_at_zero_energy_with_a_small_emin_and_a_large_potential() -> None:
     # sum 2E + I keeps only one digit of 2E, and N(0) has an error of 5e-4.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1e-7, emax_ev=2000, npts=2000)
     # A trace of H I comes before O VIII. Its lowest energy is 1e-11 times 13.6 eV. If O VIII also uses that
-    # energy, N(0) differs from N(1e-7) by 7e-7.
+    # energy, N(0) differs from N(1e-7) by 7.5e-7.
     sf.add_ionisation(1, 1, 1e-6)
     sf.add_ionisation(8, 8, 1e6)
     sf.override_n_e(1e-3)

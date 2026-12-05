@@ -3263,7 +3263,7 @@ class SpencerFanoSolver:
         its grid interval. An array gives it if the ionisation potential is above that middle energy, because
         the method interpolates linearly between the energies of engrid_mid. N(E) then increases as ln(1/E)
         at a small energy, and the limit is infinite. The quadrature also has an error in proportion to 1/E
-        there. For an array of a smooth cross section, N(0) was up to 1e4 times the value for a function.
+        there. For an array of a smooth cross section, N(0) was up to 4e4 times the value for a function.
 
         calculate_frac_heating() does not call this method. It adds an energy for the electrons that
         appear below emin_ev, and that energy is not the integral of E N(E) from zero to emin_ev. The
@@ -3316,8 +3316,8 @@ class SpencerFanoSolver:
         # up to 4e-3. The docstring of calculate_N_e() describes the error for other cross sections.
         #
         # The terms of the excitations and of the autoionisation channels have no such point, so they use
-        # the energy of the call. The lowest energy moves a term with an energy loss just below e_max out of
-        # the grid, where the term is zero.
+        # the energy of the call. If these terms use the lowest energy, a term with an energy loss just below
+        # e_max is outside the grid.
         energy_band_ev = energy_ev
         e_mid_min = float(self.engrid_mid[0])
         deltaen = float(self.deltaen)
