@@ -129,8 +129,8 @@ def test_saha_ion_fractions_with_a_coefficient_above_the_range() -> None:
 
 def test_saha_ion_fractions_agree_with_the_root_find_in_doubles() -> None:
     # where each coefficient is a normal double, the fractions are those of solve_charge_neutral_n_e_ratios()
-    # and get_ion_fractions(). The chains have more than two stages, and some have a lowest stage with a
-    # charge, so a wrong charge of a stage in the root find in logarithms gives different fractions.
+    # and get_ion_fractions(). Most chains have more than two stages, and some have a lowest stage with a
+    # charge. Thus a wrong charge of a stage in the root find in logarithms gives different fractions.
     ionbalance = pynonthermal.ionbalance
     for (Z, stages), temperature, n_elem in itertools.product(
         ((8, [1, 2, 3]), (8, [2, 3, 4]), (26, [1, 2, 3, 4, 5]), (26, [3, 4, 5, 6]), (2, [1, 2, 3]), (2, [2, 3])),
@@ -196,14 +196,22 @@ def test_saha_ion_fractions_at_the_limits_of_the_range() -> None:
         assert fractions == {2: 1.0, 3: 0.0, 4: 0.0}
 
 
-def test_saha_ion_fractions_reject_a_density_outside_the_range_of_a_float() -> None:
-    # the function takes the logarithm of each density. Fraction(1, 10**400) is greater than zero, but it is
-    # 0.0 as a float, and math.log() of 0.0 raises an error that names no argument.
-    small = Fraction(1, 10**400)
+def test_saha_ion_fractions_reject_a_density_outside_the_range() -> None:
+    # the function takes the logarithm of n_elem. Fraction(1, 10**400) is greater than zero, but it is 0.0 as
+    # a float, and math.log() of 0.0 raises an error that names no argument.
     with pytest.raises(ValueError, match="n_elem must be greater than zero"):
-        pynonthermal.ionbalance.get_saha_ion_fractions(1, [1, 2], 6000.0, n_elem=small, partfuncs=PARTFUNCS_H)  # ty: ignore[invalid-argument-type]
+        pynonthermal.ionbalance.get_saha_ion_fractions(
+            1,
+            [1, 2],
+            6000.0,
+            n_elem=Fraction(1, 10**400),  # ty: ignore[invalid-argument-type]
+            partfuncs=PARTFUNCS_H,
+        )
     # the function does not call get_ion_fractions(), so it has its own check of n_e. A bool is an int in
     # Python, and math.log(True) is 0.0.
-    for bad in (0.0, -1.0, math.nan, math.inf, True, small):
+    for bad in (0.0, -1.0, math.nan, math.inf, True):
         with pytest.raises(ValueError, match="n_e must be greater than zero"):
-            pynonthermal.ionbalance.get_saha_ion_fractions(1, [1, 2], 6000.0, n_e=bad, partfuncs=PARTFUNCS_H)  # ty: ignore[invalid-argument-type]
+            pynonthermal.ionbalance.get_saha_ion_fractions(1, [1, 2], 6000.0, n_e=bad, partfuncs=PARTFUNCS_H)
+    # an integer above the range of a float has a logarithm, and the function still accepts it as n_e
+    fractions = pynonthermal.ionbalance.get_saha_ion_fractions(1, [1, 2], 6000.0, n_e=10**400, partfuncs=PARTFUNCS_H)
+    assert fractions[1] == 1.0

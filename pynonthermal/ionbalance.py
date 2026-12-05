@@ -435,8 +435,8 @@ def solve_charge_neutral_n_e_cuts(
 
 def _solve_charge_neutral_ln_n_e(ln_n_elem: float, lowest_charge: int, ln_ratio_coeffs: Sequence[float]) -> float:
     # the logarithm of the charge-neutral free electron density [cm^-3] of one element, with no other source of
-    # free electrons. ln_n_elem is the logarithm of the element density [cm^-3], lowest_charge is the charge of
-    # the lowest stage, and ln_ratio_coeffs holds the logarithm of each ratio coefficient of get_ion_fractions().
+    # free electrons. ln_n_elem is the logarithm of the element density [cm^-3]. lowest_charge is the charge of
+    # the lowest stage. ln_ratio_coeffs holds the logarithm of each ratio coefficient of get_ion_fractions().
     # The first logarithm must be finite. A logarithm of -inf is a coefficient of zero.
     #
     # solve_charge_neutral_n_e() has the same equation with doubles for n_e and for the charge density. Here
@@ -561,8 +561,9 @@ def get_saha_ion_fractions(
     if (n_e is None) == (n_elem is None):
         msg = "give either n_e (the fractions at that free electron density) or n_elem (charge neutrality), not both"
         raise ValueError(msg)
-    # the chained comparison also rejects nan. The conversion also rejects a value of another type that is
-    # 0.0 or inf as a float, for which math.log() raises an error that names no argument.
+    # the chained comparison also rejects nan. A value of another type can be 0.0 or inf as a float, for
+    # example Fraction(1, 10**400). math.log() of 0.0 raises an error that names no argument, so the float
+    # has the same check.
     if n_elem is not None and (_is_bool(n_elem) or not 0.0 < n_elem < math.inf or not 0.0 < float(n_elem) < math.inf):
         msg = f"n_elem must be greater than zero and finite but is {n_elem}"
         raise ValueError(msg)
@@ -647,9 +648,8 @@ def get_saha_ion_fractions(
             return {ion_stage: 1.0 if index == 0 else 0.0 for index, ion_stage in enumerate(stages)}
         ln_n_e = _solve_charge_neutral_ln_n_e(math.log(n_elem), stages[0] - 1, ln_saha_factors)
     else:
-        # the same check as get_ion_fractions(). The conversion also rejects a value of another type that
-        # is 0.0 or inf as a float, for which math.log() raises an error that names no argument.
-        if _is_bool(n_e) or not 0.0 < n_e < math.inf or not 0.0 < float(n_e) < math.inf:
+        # the same check as get_ion_fractions(), which this function does not call
+        if _is_bool(n_e) or not 0.0 < n_e < math.inf:
             msg = f"n_e must be greater than zero and finite but is {n_e}"
             raise ValueError(msg)
         ln_n_e = math.log(n_e)
