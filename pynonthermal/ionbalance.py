@@ -94,16 +94,27 @@ def get_saha_factor(temperature: float, ionpot_ev: float, partfunc_lower: float,
         raise ValueError(msg)
     # Python floats, because NumPy calculates in the type of a float16 or float32 argument. Then the sum below
     # loses precision, and a float16 ionpot_ev changes a temperature above 65504 K to inf.
-    temperature, ionpot_ev = float(temperature), float(ionpot_ev)
-    partfunc_lower, partfunc_upper = float(partfunc_lower), float(partfunc_upper)
+    #
     # A positive value of another type can be 0.0 or inf as a float, for example Fraction(1, 10**400).
-    # math.log() of 0.0 raises an error that names no argument, so the checks run again on the floats.
-    if not all(0.0 < value < math.inf for value in (temperature, ionpot_ev, partfunc_lower, partfunc_upper)):
-        msg = (
-            "temperature, ionpot_ev, partfunc_lower, and partfunc_upper must be greater than zero and finite as"
-            f" double precision numbers but are {temperature}, {ionpot_ev}, {partfunc_lower}, {partfunc_upper}"
-        )
-        raise ValueError(msg)
+    # math.log() of 0.0 raises an error that names no argument, so each float has the check again. float()
+    # raises an OverflowError for an int or a Fraction above the range, for example 10**400. Such a value
+    # is inf here.
+    floats: list[float] = []
+    for name, value in (
+        ("temperature", temperature),
+        ("ionpot_ev", ionpot_ev),
+        ("partfunc_lower", partfunc_lower),
+        ("partfunc_upper", partfunc_upper),
+    ):
+        try:
+            value_float = float(value)
+        except OverflowError:
+            value_float = math.inf
+        if not 0.0 < value_float < math.inf:
+            msg = f"{name} must be greater than zero and finite as a double precision number but is {value_float}"
+            raise ValueError(msg)
+        floats.append(value_float)
+    temperature, ionpot_ev, partfunc_lower, partfunc_upper = floats
 
     # The sum of the logarithms has one exponential. At a low temperature, the Boltzmann factor alone is below
     # the range of double precision. The coefficient with the temperature factor can still be in the range. For
