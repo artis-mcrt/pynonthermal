@@ -852,9 +852,10 @@ class _GridXs:
     def __call__(self, en_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         above = en_ev >= self.ionpot_ev if self.keep_threshold else en_ev > self.ionpot_ev
         # The last energy of arr_enev is the middle of the interval above the top of the grid, which has no
-        # electrons (see sourcevec in SpencerFanoSolver.__init__()). Below that energy, the value of the last
-        # interval below the top of the grid applies, as for the solution in calculate_N_e(). An interpolation
-        # to the last value of the array used a cross section from above the top of the grid.
+        # electrons (see sourcevec in SpencerFanoSolver.__init__()). Between the energy before it and that energy,
+        # the value of the last interval below the top of the grid applies, as for the solution in
+        # calculate_N_e(). An interpolation to the last value of the array used a cross section from above the
+        # top of the grid.
         #
         # At the last energy of arr_enev, the function gives the last value of the array, and it gives zero above it.
         # The limit is the last energy of arr_enev, and the function does not calculate the top of the grid.

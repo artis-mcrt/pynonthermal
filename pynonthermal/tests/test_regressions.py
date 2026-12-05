@@ -217,7 +217,7 @@ def test_N_e_empty_second_integral_domain() -> None:
     # top of the grid that domain is empty, but get_energyindex_lteq clamps to the last bin,
     # which used to add one spurious term. Na XI's single shell (I = 1465 eV) on a 1400-3000 eV
     # grid makes the domain empty for every E > 767.5 eV. The spurious term is in proportion to the square
-    # of the grid spacing. With 150 points it is 2.4e-3 of N(E), which is 20 times the quadrature error of
+    # of the grid spacing. With 150 points it is 2.5e-3 of N(E), which is 20 times the quadrature error of
     # the sub-grid of the solver.
     with pynonthermal.SpencerFanoSolver(emin_ev=1400, emax_ev=3000, npts=150) as sf:
         sf.add_ionisation(11, 10, n_ion=1e8)
@@ -253,9 +253,10 @@ def test_N_e_empty_second_integral_domain() -> None:
         got = sf.calculate_N_e(energy_ev)
         assert math.isclose(got, expected, rel_tol=5e-4)
 
-        # reproduce the size of the term that the old clamping added, and check that the result would not pass.
-        # The clamped index is the last column. That column has no electrons, so the old term is now zero. The
-        # term here uses the last interval below emax_ev, which gives a term of almost the same size.
+        # Reproduce the size of the term that the old clamp added. Then check that the sum of the result and
+        # that term is outside the tolerance. The old code clamped the index to the last column. That column
+        # has no electrons, so the old term is now zero. The term here uses the last interval below emax_ev,
+        # which gives a term of almost the same size.
         clamped_index = sf.get_energyindex_lteq(2 * energy_ev + ionpot_ev) - 1
         spurious = 1e8 * float(
             sf.deltaen
@@ -272,8 +273,9 @@ def test_N_e_empty_second_integral_domain() -> None:
 def test_N_e_second_integral_ends_at_emax() -> None:
     # The second integral of KF92 eq. 6 runs over [2E + I, E_max]. It becomes empty at E = (E_max - I) / 2, so
     # N(E) is continuous there. The solution is at the middle of each grid interval, and the last of these
-    # energies below E_max is half an interval below it. With an integral that does not end at E_max, N(E) has
-    # a step at that energy. The step is of the order of the term below, which is half an interval at E_max.
+    # energies below E_max is half an interval below it. If the integral ends at a different energy, N(E) has
+    # a step at E = (E_max - I) / 2. The step is approximately equal to the term below, which is half an
+    # interval at E_max.
     with pynonthermal.SpencerFanoSolver(emin_ev=1400, emax_ev=3000, npts=150) as sf:
         sf.add_ionisation(11, 10, n_ion=1e8)
         sf.solve(deposition_ev_per_s_per_cm3=1e8)
@@ -457,7 +459,8 @@ def test_excitation_xs_zero_above_grid() -> None:
         xs_vec = pynonthermal.excitation.get_xs_excitation_vector(engrid, row)
         assert not xs_vec.any()
 
-    # a transition right at the top of the grid is still open
+    # The function gives a cross section above zero for a transition at the last energy of its array. In the
+    # solver, that energy is engrid_mid[-1], which is above emax_ev. Thus such a transition has no effect there.
     row_attop = {"collstr": -1, "epsilon_trans_ev": 100.0, "forbidden": 0, "lower_g": 1, "upper_g": 3, "A": 1e8}
     assert pynonthermal.excitation.get_xs_excitation_vector(engrid, row_attop)[-1] > 0.0
 
