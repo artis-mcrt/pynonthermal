@@ -398,8 +398,8 @@ function of 1. `get_saha_factor()` gives one pair's ratio coefficient by itself.
 
 At a low temperature, a ratio coefficient is below the range of double precision, and
 `get_saha_factor()` gives 0.0. `get_saha_ion_fractions()` uses the logarithm of each coefficient, so
-it gives each fraction that is in the range. For example, the coefficient of hydrogen at 150 K is
-about 5.75e-439, and the ionised fraction at `n_elem=1.0e10` is 7.58e-225.
+it gives each fraction that is in the range. For example, with `partfuncs={1: 2.0}`, the coefficient
+of hydrogen at 150 K is about 5.75e-439. The ionised fraction at `n_elem=1.0e10` is then 7.58e-225.
 
 The [iron notebook](https://github.com/artis-mcrt/pynonthermal/blob/main/fe_ionbalance_sn1a.ipynb) is a worked example. It gives the ion fractions of iron in the core of a Type Ia supernova at 250 days. The 56Co decay gives the deposition rate. The notebook also compares the result with the Saha equation, and it shows the change from 150 to 400 days.
 

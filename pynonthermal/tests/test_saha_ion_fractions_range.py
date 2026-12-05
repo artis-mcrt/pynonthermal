@@ -5,6 +5,7 @@ import math
 import sys
 from decimal import Decimal
 from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
@@ -100,10 +101,10 @@ def test_saha_ion_fractions_with_a_subnormal_coefficient() -> None:
 
 
 def test_saha_ion_fractions_at_an_extreme_element_density() -> None:
-    # at 210 K the root find in doubles raised an error for an element density above about 1e60 cm^-3 and
-    # below about 2.5e-264 cm^-3. The root find in logarithms has no trial bracket that can underflow.
+    # at 210 K the root find in doubles raised an error for n_elem above about 1.3e76 cm^-3 and below about
+    # 2.5e-264 cm^-3. The root find in logarithms has no trial bracket that can underflow.
     ionpot_ev = IONPOTS_EV[(1, 1)]
-    for n_elem in (1e-300, 1e-280, 1e70, 1e300):
+    for n_elem in (1e-300, 1e-280, 1e100, 1e300):
         fractions = pynonthermal.ionbalance.get_saha_ion_fractions(
             1, [1, 2], 210.0, n_elem=n_elem, partfuncs=PARTFUNCS_H
         )
@@ -149,13 +150,13 @@ def test_saha_ion_fractions_agree_with_the_root_find_in_doubles() -> None:
         fractions = ionbalance.get_saha_ion_fractions(Z, stages, temperature, n_elem=n_elem, partfuncs=partfuncs)
         for ion_stage, fraction_doubles in zip(stages, ionbalance.get_ion_fractions(saha_factors, n_e), strict=True):
             # math.isclose() has no absolute tolerance by default, so the test also compares the small
-            # fractions. The absolute tolerance here allows the fewer digits of a subnormal fraction.
-            assert math.isclose(fractions[ion_stage], fraction_doubles, rel_tol=1e-11, abs_tol=1e-300)
+            # fractions. The smallest fraction here is about 1.9e-268.
+            assert math.isclose(fractions[ion_stage], fraction_doubles, rel_tol=1e-11)
 
 
 def test_charge_neutral_ln_n_e_is_a_root() -> None:
     # the lower bracket of the root find in logarithms comes from a bound and not from a search. If the
-    # bound were wrong, the bisection would converge to an end of the bracket that is not a solution.
+    # bound is wrong, the bisection converges to an end of the bracket, and that end is not a solution.
     ionbalance = pynonthermal.ionbalance
     rng = np.random.default_rng(161)
     for _ in range(300):
@@ -167,6 +168,26 @@ def test_charge_neutral_ln_n_e_is_a_root() -> None:
         fractions = ionbalance.get_ion_fractions([math.exp(ln_c) for ln_c in ln_ratio_coeffs], math.exp(ln_n_e))
         mean_charge = sum((lowest_charge + index) * fraction for index, fraction in enumerate(fractions))
         assert math.isclose(math.exp(ln_n_elem) * mean_charge, math.exp(ln_n_e), rel_tol=1e-10)
+
+
+def test_charge_neutral_ln_n_e_rejects_a_bad_logarithm() -> None:
+    # get_saha_ion_fractions() gives no such argument. A nan residual makes each comparison of the bisection
+    # False, so the root find gave a wrong result and no error.
+    solve = pynonthermal.ionbalance._solve_charge_neutral_ln_n_e
+    for ln_n_elem, lowest_charge, ln_ratio_coeffs in (
+        (23.0, 0, [-math.inf]),
+        (23.0, 0, [-math.inf, 5.0]),
+        (23.0, 1, [-math.inf]),
+        (23.0, 0, [10.0, math.nan]),
+        (23.0, 0, [math.inf]),
+        (23.0, 0, []),
+        (math.nan, 0, [10.0]),
+        (math.inf, 0, [10.0]),
+    ):
+        with pytest.raises(ValueError, match="must be finite"):
+            solve(ln_n_elem, lowest_charge, ln_ratio_coeffs)
+    # a logarithm of -inf after the first one is a coefficient of zero, so the stage above it is empty
+    assert math.isclose(solve(23.0, 0, [5.0, -math.inf]), solve(23.0, 0, [5.0]), rel_tol=1e-12)
 
 
 def test_saha_ion_fractions_at_the_limits_of_the_range() -> None:
@@ -188,30 +209,62 @@ def test_saha_ion_fractions_at_the_limits_of_the_range() -> None:
             assert all(0.0 <= fraction <= 1.0 for fraction in fractions.values())
             assert math.isclose(sum(fractions.values()), 1.0, rel_tol=1e-12)
 
-    # at 1e-320 K the quotient chi / (k_B T) is above the range, so the coefficient is exactly zero
-    for n_elem, n_e in ((1e10, None), (None, 1e10)):
+    # at 1e-320 K the quotient chi / (k_B T) is above the range, so the coefficient is exactly zero. Then
+    # each atom is in the lowest stage, which is neutral in the first chain and has a charge in the second.
+    for stages, (n_elem, n_e) in itertools.product(([1, 2, 3], [2, 3, 4]), ((1e10, None), (None, 1e10))):
         fractions = pynonthermal.ionbalance.get_saha_ion_fractions(
-            8, [2, 3, 4], 1e-320, n_elem=n_elem, n_e=n_e, partfuncs={2: 1.0, 3: 1.0, 4: 1.0}
+            8, stages, 1e-320, n_elem=n_elem, n_e=n_e, partfuncs=dict.fromkeys(stages, 1.0)
         )
-        assert fractions == {2: 1.0, 3: 0.0, 4: 0.0}
+        assert fractions == {stages[0]: 1.0, stages[1]: 0.0, stages[2]: 0.0}
 
 
 def test_saha_ion_fractions_reject_a_density_outside_the_range() -> None:
-    # the function takes the logarithm of n_elem. Fraction(1, 10**400) is greater than zero, but it is 0.0 as
-    # a float, and math.log() of 0.0 raises an error that names no argument.
-    with pytest.raises(ValueError, match="n_elem must be greater than zero"):
-        pynonthermal.ionbalance.get_saha_ion_fractions(
-            1,
-            [1, 2],
-            6000.0,
-            n_elem=Fraction(1, 10**400),  # ty: ignore[invalid-argument-type]
-            partfuncs=PARTFUNCS_H,
-        )
+    # the function takes the logarithm of each density. Fraction(1, 10**400) is greater than zero, but it is
+    # 0.0 as a float, and math.log() of 0.0 raises an error that names no argument. Decimal("1e400") is
+    # finite, but it is inf as a float. Its logarithm is inf, which gave a fraction of 0.0 and no error. The
+    # fraction of H II at 1e200 K and this n_e is 2.4e-85.
+    get_fractions = pynonthermal.ionbalance.get_saha_ion_fractions
+    outside_the_range: tuple[Any, ...] = (
+        Fraction(1, 10**400),
+        Decimal("1e-400"),
+        Decimal("1e400"),
+        Fraction(10**400),
+    )
+    for density in outside_the_range:
+        with pytest.raises(ValueError, match="n_elem must be greater than zero and finite as a double precision"):
+            get_fractions(1, [1, 2], 6000.0, n_elem=density, partfuncs=PARTFUNCS_H)
+        with pytest.raises(ValueError, match="n_e must be greater than zero and finite as a double precision"):
+            get_fractions(1, [1, 2], 1e200, n_e=density, partfuncs=PARTFUNCS_H)
+
     # the function does not call get_ion_fractions(), so it has its own check of n_e. A bool is an int in
     # Python, and math.log(True) is 0.0.
     for bad in (0.0, -1.0, math.nan, math.inf, True):
         with pytest.raises(ValueError, match="n_e must be greater than zero"):
-            pynonthermal.ionbalance.get_saha_ion_fractions(1, [1, 2], 6000.0, n_e=bad, partfuncs=PARTFUNCS_H)
-    # an integer above the range of a float has a logarithm, and the function still accepts it as n_e
-    fractions = pynonthermal.ionbalance.get_saha_ion_fractions(1, [1, 2], 6000.0, n_e=10**400, partfuncs=PARTFUNCS_H)
-    assert fractions[1] == 1.0
+            get_fractions(1, [1, 2], 6000.0, n_e=bad, partfuncs=PARTFUNCS_H)
+
+    # below about 1e-303 K the coefficient of the lowest stage is exactly zero, and the function returns
+    # before the root find. The check of n_elem must run before that return.
+    assert get_fractions(8, [1, 2], 1e-320, n_elem=1e10, partfuncs={1: 1.0, 2: 1.0}) == {1: 1.0, 2: 0.0}
+    for bad in (0.0, -1.0, math.nan, math.inf, True):
+        with pytest.raises(ValueError, match="n_elem must be greater than zero"):
+            get_fractions(8, [1, 2], 1e-320, n_elem=bad, partfuncs={1: 1.0, 2: 1.0})
+
+
+def test_saha_ion_fractions_with_an_integer_density_above_the_range() -> None:
+    # math.log() takes an int above the range of double precision, so 10**400 is a valid density. The
+    # function raised an OverflowError for this n_elem, and the fractions are in the range.
+    get_fractions = pynonthermal.ionbalance.get_saha_ion_fractions
+    ionpot_ev = IONPOTS_EV[(1, 1)]
+    fractions = get_fractions(1, [1, 2], 6000.0, n_elem=10**400, partfuncs=PARTFUNCS_H)
+    assert math.isclose(fractions[2], 6.5156e-196, rel_tol=1e-4)
+    exact = get_exact_fractions(6000.0, ionpot_ev, 2.0, 1.0, 0, n_elem=10**400)[1]
+    assert math.isclose(fractions[2], exact, rel_tol=1e-9)
+    # at 100 K the ionised fraction is below the range
+    assert get_fractions(1, [1, 2], 100.0, n_elem=10**400, partfuncs=PARTFUNCS_H) == {1: 1.0, 2: 0.0}
+
+    # the same density as n_e. At 6000 K the fraction of H II is below the range, and at 1e60 K it is in it.
+    assert get_fractions(1, [1, 2], 6000.0, n_e=10**400, partfuncs=PARTFUNCS_H) == {1: 1.0, 2: 0.0}
+    fractions = get_fractions(1, [1, 2], 1e60, n_e=10**400, partfuncs=PARTFUNCS_H)
+    assert math.isclose(fractions[2], 2.41468e-295, rel_tol=1e-5)
+    exact = get_exact_fractions(1e60, ionpot_ev, 2.0, 1.0, 0, n_e=10**400)[1]
+    assert math.isclose(fractions[2], exact, rel_tol=1e-9)

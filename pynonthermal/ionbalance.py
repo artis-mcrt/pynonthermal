@@ -63,8 +63,9 @@ _N_BISECTION_STEPS: int = 100
 _N_E_LOWER_BRACKET_FRACTION: float = 1e-60
 
 # the lowest ln(n_e) of the root find of get_saha_ion_fractions(). The logarithm of the smallest double is
-# about -744.4. An element density and an ionised fraction in the range of double precision give a free
-# electron density with a logarithm above -1489. Below this limit, each ionised fraction is thus 0.0.
+# about -744.4. The number density of the element is at least the smallest double. An ionised fraction that
+# is not 0.0 as a double is above half of the smallest double. Thus ln(n_e) is above -1490 for such a
+# fraction. Below this limit, each ionised fraction is 0.0.
 _LN_N_E_SAHA_MIN: float = -1500.0
 
 
@@ -446,13 +447,28 @@ def solve_charge_neutral_n_e_cuts(
 
 def _solve_charge_neutral_ln_n_e(ln_n_elem: float, lowest_charge: int, ln_ratio_coeffs: Sequence[float]) -> float:
     # the logarithm of the charge-neutral free electron density [cm^-3] of one element, with no other source of
-    # free electrons. ln_n_elem is the logarithm of the element density [cm^-3]. lowest_charge is the charge of
-    # the lowest stage. ln_ratio_coeffs holds the logarithm of each ratio coefficient of get_ion_fractions().
-    # The first logarithm must be finite. A logarithm of -inf is a coefficient of zero.
+    # free electrons. ln_n_elem is the logarithm of the number density of the element [cm^-3]. lowest_charge
+    # is the charge of the lowest stage. ln_ratio_coeffs holds the logarithm of each ratio coefficient of
+    # get_ion_fractions(). A logarithm of -inf after the first one is a coefficient of zero.
     #
     # solve_charge_neutral_n_e() has the same equation with doubles for n_e and for the charge density. Here
     # each quantity is a logarithm, so a coefficient, a fraction, or n_e outside the range of double precision
     # causes no error. The result is at least _LN_N_E_SAHA_MIN.
+
+    # A first coefficient of zero gives no free electron from a neutral lowest stage, so the equation has no
+    # solution. A nan residual makes each comparison of the bisection False, which gives a wrong result and
+    # no error. get_saha_ion_fractions() gives no such argument.
+    if (
+        not math.isfinite(ln_n_elem)
+        or not ln_ratio_coeffs
+        or not math.isfinite(ln_ratio_coeffs[0])
+        or any(math.isnan(ln_c) or ln_c == math.inf for ln_c in ln_ratio_coeffs)
+    ):
+        msg = (
+            "ln_n_elem and the first logarithm of ln_ratio_coeffs must be finite, and each other logarithm must"
+            f" be finite or -inf, but they are {ln_n_elem} and {list(ln_ratio_coeffs)}"
+        )
+        raise ValueError(msg)
 
     def residual(ln_n_e: float) -> float:
         # ln(n_elem) + ln(mean charge) - ln(n_e), which decreases with ln(n_e) and is zero at the solution
@@ -497,6 +513,25 @@ def _solve_charge_neutral_ln_n_e(ln_n_elem: float, lowest_charge: int, ln_ratio_
             break
 
     return 0.5 * (ln_lower + ln_upper)
+
+
+def _get_ln_density(density: float, name: str) -> float:
+    # the logarithm of the number density n_elem or n_e of get_saha_ion_fractions(). The first check is the
+    # check of n_e in get_ion_fractions(). Its chained comparison also rejects nan.
+    if _is_bool(density) or not 0.0 < density < math.inf:
+        msg = f"{name} must be greater than zero and finite but is {density}"
+        raise ValueError(msg)
+    # math.log() takes an int above the range of double precision, for example 10**400, so such a density is
+    # valid. A value of another type can be 0.0 or inf as a float, for example Fraction(1, 10**400). Then
+    # math.log() raises an error that names no argument, or it gives inf, which gives a wrong fraction.
+    try:
+        ln_density = math.log(density)
+    except (ValueError, OverflowError):
+        ln_density = math.inf
+    if not math.isfinite(ln_density):
+        msg = f"{name} must be greater than zero and finite as a double precision number but is {density}"
+        raise ValueError(msg)
+    return ln_density
 
 
 def _get_lte_boltzmann_weights(
@@ -572,17 +607,14 @@ def get_saha_ion_fractions(
     if (n_e is None) == (n_elem is None):
         msg = "give either n_e (the fractions at that free electron density) or n_elem (charge neutrality), not both"
         raise ValueError(msg)
-    # the chained comparison also rejects nan. A value of another type can be 0.0 or inf as a float, for
-    # example Fraction(1, 10**400). math.log() of 0.0 raises an error that names no argument, so the float
-    # has the same check.
-    if n_elem is not None and (_is_bool(n_elem) or not 0.0 < n_elem < math.inf or not 0.0 < float(n_elem) < math.inf):
-        msg = f"n_elem must be greater than zero and finite but is {n_elem}"
-        raise ValueError(msg)
+    # the check of n_elem is here, because the function returns before the root find for a coefficient of
+    # zero. A bad density must not give plausible fractions.
+    ln_n_elem = None if n_elem is None else _get_ln_density(n_elem, "n_elem")
     if not _is_integer(Z) or Z < 1:
         msg = f"Z must be an integer of at least 1 but is {Z!r}"
         raise ValueError(msg)
     Z = int(Z)
-    # the chained comparison also rejects nan. get_saha_factor() checks it too, but the LTE
+    # the chained comparison also rejects nan. _get_ln_saha_factor() checks it too, but the LTE
     # partition function of a bad temperature is nan, whose message names the wrong fault.
     if _is_bool(temperature) or not 0.0 < temperature < math.inf:
         msg = f"temperature must be greater than zero and finite but is {temperature}"
@@ -651,19 +683,16 @@ def get_saha_ion_fractions(
         )
 
     if n_e is None:
-        assert n_elem is not None
+        assert ln_n_elem is not None
         if ln_saha_factors[0] == -math.inf:
             # the Saha ratio coefficient of the lowest stage is exactly zero, so each atom is in the lowest
             # stage. If that stage is neutral, the free electron density is zero, and the equation of the
             # root find has no solution.
             return {ion_stage: 1.0 if index == 0 else 0.0 for index, ion_stage in enumerate(stages)}
-        ln_n_e = _solve_charge_neutral_ln_n_e(math.log(n_elem), stages[0] - 1, ln_saha_factors)
+        ln_n_e = _solve_charge_neutral_ln_n_e(ln_n_elem, stages[0] - 1, ln_saha_factors)
     else:
-        # the same check as get_ion_fractions(), which this function does not call
-        if _is_bool(n_e) or not 0.0 < n_e < math.inf:
-            msg = f"n_e must be greater than zero and finite but is {n_e}"
-            raise ValueError(msg)
-        ln_n_e = math.log(n_e)
+        # this function does not call get_ion_fractions(), so the check of n_e is here
+        ln_n_e = _get_ln_density(n_e, "n_e")
 
     # a ratio coefficient is the only term of its cut, and a coefficient of zero gives no term
     ln_cut_terms = [[(j, ln_c)] if ln_c > -math.inf else [] for j, ln_c in enumerate(ln_saha_factors)]
