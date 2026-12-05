@@ -371,7 +371,7 @@ def test_saha_ion_fractions_validation() -> None:
             get_fractions(56, [1, 2], 6000.0, n_e=1e8, partfuncs=partfuncs_bad)  # ty: ignore[invalid-argument-type]
     with pytest.raises(ValueError, match="temperature must be greater than zero"):
         get_fractions(8, [1, 2], 0.0, n_e=1e8)
-    # the cold gas returns before the root find, which is the other place that checks n_elem
+    # the check of n_elem runs before the root find, which takes the logarithm of n_elem
     # a bool is an int in Python, so True was a density of 1 cm^-3
     for bad in (0.0, -1.0, math.nan, math.inf, True):
         with pytest.raises(ValueError, match="n_elem must be greater than zero"):
@@ -954,9 +954,9 @@ def test_add_element_is_atomic() -> None:
 
 
 def test_saha_ion_fractions_of_a_cold_gas() -> None:
-    # below about 200 K the Saha ratio coefficient of O I is below the range of double precision.
-    # Then the gas is entirely neutral, and its free electron density is zero. The charge-neutral
-    # mode has no root to find there, but it must give the fractions and not raise an error.
+    # at 100 K the Saha ratio coefficient of O I is below the range of double precision. Each ionised
+    # fraction at these densities is also below the range. Then the fractions are those of a neutral
+    # gas, and the charge-neutral mode must give them and not raise an error.
     assert pynonthermal.ionbalance.get_saha_factor(100.0, 13.618, 9.0, 4.0) == 0.0
     fractions = pynonthermal.ionbalance.get_saha_ion_fractions(8, [1, 2, 3], 100.0, n_elem=1e10)
     assert fractions == {1: 1.0, 2: 0.0, 3: 0.0}

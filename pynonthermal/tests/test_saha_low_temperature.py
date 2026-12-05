@@ -34,14 +34,17 @@ def test_saha_factor_at_a_low_temperature() -> None:
     assert math.isclose(fractions[2], 1.8158e-159, rel_tol=1e-4)
     assert fractions[1] == 1.0
 
-    # at 205 K the coefficient is a subnormal double, and the root find still gives the fraction
+    # at 205 K the coefficient is a subnormal double with about 8 significant digits. The fraction comes
+    # from the logarithm of the coefficient, so it agrees with the square root of that double to 7 digits only.
     saha_factor = pynonthermal.ionbalance.get_saha_factor(205.0, IONPOT_H_EV, 2.0, 1.0)
     assert 0.0 < saha_factor < sys.float_info.min
     assert math.isclose(saha_factor, 3.489e-316, rel_tol=1e-3)
     fractions = pynonthermal.ionbalance.get_saha_ion_fractions(
         1, [1, 2], 205.0, n_elem=n_elem, partfuncs={1: 2.0, 2: 1.0}
     )
-    assert math.isclose(fractions[2], math.sqrt(saha_factor) / math.sqrt(n_elem), rel_tol=1e-10)
+    assert math.isclose(fractions[2], math.sqrt(saha_factor) / math.sqrt(n_elem), rel_tol=1e-7)
+    # the exact fraction, from a calculation with 50 decimal digits
+    assert math.isclose(fractions[2], 1.86791598071e-163, rel_tol=1e-10)
     assert fractions[1] == 1.0
 
 
@@ -68,8 +71,8 @@ def test_saha_factor_agrees_with_the_product_of_its_factors() -> None:
 
 
 def test_saha_factor_below_the_range_is_zero() -> None:
-    # at 100 K the coefficient of hydrogen is about 1e-667, so zero is the correct double, and the
-    # charge-neutral gas is neutral
+    # at 100 K the coefficient of hydrogen is about 1e-667, so zero is the correct double. The ionised
+    # fraction of the charge-neutral gas is about 3.4e-339, so zero is the correct double there also.
     assert pynonthermal.ionbalance.get_saha_factor(100.0, IONPOT_H_EV, 2.0, 1.0) == 0.0
     fractions = pynonthermal.ionbalance.get_saha_ion_fractions(
         1, [1, 2], 100.0, n_elem=1e10, partfuncs={1: 2.0, 2: 1.0}
