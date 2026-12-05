@@ -6,6 +6,7 @@ doi:10.1093/mnras/stz3412) with the data of Kaastra & Mewe (1993, A&AS, 97, 443-
 
 - the reader of the table;
 - the channels of a subshell with Auger data;
+- a limit of zero Auger electrons;
 - the source term in the matrix;
 - the energy fractions and the rate coefficients;
 - the top stage of an ionisation balance;
@@ -155,9 +156,39 @@ def test_auger_energy_fractions_and_rate_coefficients() -> None:
         assert sf_default.get_ionisation_ratecoeff(26, ion_stage, 2) == 0.0
 
 
+def test_limit_of_zero_auger_electrons() -> None:
+    # With max_auger_electrons=0, each subshell has one channel that removes one electron. The channel
+    # keeps the cross section of the subshell and the source term of the Auger electrons. Thus the
+    # matrix is the same as with the default limit. Only the rate coefficient for each n_ejected changes.
+    solvers = {}
+    for max_auger_electrons in (0, 2):
+        sf = pynonthermal.SpencerFanoSolver(npts=800, use_km1993_auger=True, max_auger_electrons=max_auger_electrons)
+        sf.add_element(Z=26, ion_densities=IRON_DENSITIES)
+        sf.override_n_e(1.4e5)
+        sf.solve(deposition_ev_per_s_per_cm3=1e3)
+        solvers[max_auger_electrons] = sf
+    sf, sf_default = solvers[0], solvers[2]
+
+    # the 3d subshell of Fe III has no Auger data, and the 3p and 3s subshells have Auger data
+    channels = sf._ionisation_channels[(26, 3)]
+    assert [channel.n_ejected for channel in channels] == [1, 1, 1]
+    assert [channel.mean_auger_electron for channel in channels] == [False, True, True]
+    assert channels[1].auger_electron_energy_ev == pynonthermal.collion.read_auger_data()[(26, 3, 3, 1)][0]
+    assert {channel.n_ejected for channel in sf_default._ionisation_channels[(26, 3)]} == {1, 2, 3}
+
+    atol = 1e-12 * np.abs(sf_default.sfmatrix).max()
+    assert np.allclose(sf.sfmatrix, sf_default.sfmatrix, rtol=1e-12, atol=atol)
+    for ion_stage in IRON_DENSITIES:
+        ratecoeff = sf.get_ionisation_ratecoeff(26, ion_stage)
+        assert math.isclose(ratecoeff, sf_default.get_ionisation_ratecoeff(26, ion_stage), rel_tol=1e-12)
+        assert math.isclose(sf.get_ionisation_ratecoeff(26, ion_stage, 1), ratecoeff, rel_tol=1e-12)
+        assert sf.get_ionisation_ratecoeff(26, ion_stage, 2) == 0.0
+        assert sf_default.get_ionisation_ratecoeff(26, ion_stage, 2) > 0.0
+
+
 def test_auger_option_with_an_ionisation_balance() -> None:
-    # An ionisation that goes above the top stage of the chain puts its ion in the top stage. The
-    # channel keeps the n_ejected of its Auger data.
+    # The built-in channels of a balanced element keep the n_ejected of their Auger data. This is also
+    # true for a channel that goes above the top stage of the chain.
     sf = pynonthermal.SpencerFanoSolver(npts=800, use_km1993_auger=True)
     sf.add_element(Z=26, n_elem=1e5, recomb_ratecoeffs={2: 3e-12, 3: 5e-12, 4: 1e-11})
     # Fe III to Fe V and Fe III to Fe VI go above the top stage Fe IV
@@ -197,6 +228,7 @@ def test_balance_keeps_the_electron_count_of_each_auger_event() -> None:
                 sf_fixed.get_ionisation_ratecoeff(26, ion_stage, n_ejected),
                 rel_tol=1e-12,
             )
+    # reference values for this grid, these recombination rate coefficients, and this deposition rate density
     assert sf.get_ionisation_ratecoeff(26, 3, 2) == pytest.approx(6.96e-6, rel=2e-3)
     assert sf.get_ionisation_ratecoeff(26, 3, 3) == pytest.approx(9.82e-7, rel=2e-3)
 
@@ -211,8 +243,8 @@ def test_balance_keeps_the_electron_count_of_each_auger_event() -> None:
     )
     assert math.isclose(rate_up, populations[4] * n_e * recomb_ratecoeffs[4], rel_tol=1e-5)
 
-    # The events that leave the chain are the ionisations of Fe IV and the ionisations of the lower
-    # stages that go above Fe IV. The warning gives their rates and the highest stage that they reach.
+    # The ionisations that leave the chain are those of Fe IV and those of the lower stages that go
+    # above Fe IV. The warning gives their rates and the highest stage that they reach.
     rate_top = populations[4] * sf.get_ionisation_ratecoeff(26, 4)
     rate_lower_leaving = sum(
         populations[ion_stage] * sf.get_ionisation_ratecoeff(26, ion_stage, n_ejected)
@@ -225,7 +257,8 @@ def test_balance_keeps_the_electron_count_of_each_auger_event() -> None:
     assert f"a rate of {rate_top + rate_lower_leaving:.2e} /s/cm3" in message
     assert f"top stage give {rate_top:.2e} /s/cm3" in message
     assert f"lower stages that go above the top stage give {rate_lower_leaving:.2e} /s/cm3" in message
-    # Fe III with three ejected electrons ends in Fe VI
+    # An ionisation of Fe III that removes three electrons ends in Fe VI. An ionisation of Fe IV that
+    # removes two electrons also ends in Fe VI.
     assert "up to ion stage 6" in message
 
 
@@ -256,11 +289,15 @@ def test_leak_warning_counts_the_lower_stages() -> None:
     assert f"Thus {rate_leaving / rate_total:.1%} of the ionisation events" in message
 
 
-def test_leak_advice_from_a_lower_stage() -> None:
+@pytest.mark.parametrize(("emax_ev", "stage_needed"), [(16000.0, 6), (90.0, 5)])
+def test_leak_advice_from_a_lower_stage(emax_ev: float, stage_needed: int) -> None:
     # add_ionisation() gives the Auger channels of add_element() also to a balanced element without
     # the built-in channels. The top stage Fe IV gets one custom channel that removes one electron.
-    # Thus only the triple ionisation of Fe III to Fe VI sets the stage that the warning recommends.
-    sf = pynonthermal.SpencerFanoSolver(npts=200, use_km1993_auger=True)
+    # Thus only the ionisation of Fe III that removes three electrons can make the warning recommend
+    # Fe VI. A grid that ends at 90 eV is below the thresholds of the Fe III channels that remove two
+    # and three electrons. Then no ionisation of a lower stage goes above Fe IV, and the warning
+    # recommends Fe V.
+    sf = pynonthermal.SpencerFanoSolver(emax_ev=emax_ev, npts=400, use_km1993_auger=True)
     sf.add_element(Z=26, n_elem=1e5, recomb_ratecoeffs={2: 3e-12, 3: 5e-12, 4: 1e-11}, builtin_channels=False)
     for ion_stage in (1, 2, 3):
         sf.add_ionisation(26, ion_stage, None)
@@ -268,10 +305,20 @@ def test_leak_advice_from_a_lower_stage() -> None:
 
     # a made-up cross section with the shape of the Lotz formula, at the ionisation energy of Fe IV
     ionpot_ev = 54.9
-    u = sf.engrid / ionpot_ev
+    u = sf.engrid_mid / ionpot_ev
     sf.add_ionisation_channel(26, 4, None, ionpot_ev, np.where(u > 1.0, 1e-17 * np.log(u) / u, 0.0))
-    with pytest.warns(UserWarning, match="up to ion stage 6"):
+    with pytest.warns(UserWarning, match=f"up to ion stage {stage_needed}") as records:
         sf.solve(deposition_ev_per_s_per_cm3=1e3)
+
+    rate_lower_leaving = sum(
+        sf.ionpopdict[(26, ion_stage)] * sf.get_ionisation_ratecoeff(26, ion_stage, n_ejected)
+        for ion_stage in (1, 2, 3)
+        for n_ejected in (1, 2, 3)
+        if ion_stage + n_ejected > 4
+    )
+    assert (rate_lower_leaving > 0.0) == (stage_needed == 6)
+    message = next(str(record.message) for record in records if "leave the chain" in str(record.message))
+    assert f"lower stages that go above the top stage give {rate_lower_leaving:.2e} /s/cm3" in message
 
 
 def test_auger_option_validation() -> None:

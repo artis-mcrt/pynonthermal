@@ -362,12 +362,14 @@ Points to note:
   - each ionisation of the top stage;
   - each ionisation of a built-in channel of a lower stage that removes more electrons than the
     number of stages above that stage in the chain.
-
-  The matrix counts the energy loss of these ionisations. Their ions go to the top stage. A channel
-  of `add_ionisation_channel()` for a lower stage must end in a stage of the chain.
+- The matrix counts the energy loss of each ionisation that leaves the chain. After such an
+  ionisation, the ion is in the top stage. A channel of `add_ionisation_channel()` for a lower stage
+  must end in a stage of the chain.
 - The solver gives a warning if more than 1 % of the ionisations of the element leave the chain.
   This fraction does not estimate the population above the chain. To remove the warning, extend the
-  chain. If a channel of stage `i` removes `k` electrons, extend the chain to stage `i + k`.
+  chain until less than 1 % of the ionisations leave it. The warning gives the stage that the chain
+  must reach to hold these ionisations. The new top stage also ionises, so a longer chain can give
+  the warning again.
 - The free electron density comes from charge neutrality, unless `override_n_e()` gives it.
 
 The functions behind the balance are in `pynonthermal.ionbalance`:
@@ -511,8 +513,8 @@ For each subshell with a fitted cross section and Auger data, the option does th
 of `2` is the `NT_MAX_AUGER_ELECTRONS` of ARTIS. A shell that uses the Lotz formula has no Auger data.
 
 In an ionisation balance, an ionisation that goes above the top stage of the chain puts its ion in the
-top stage, as in ARTIS. The channel keeps its `n_ejected`. Thus `get_ionisation_ratecoeff()` gives the
-same value for each `n_ejected` as with fixed populations.
+top stage, as in ARTIS. The channel keeps its `n_ejected`. Thus the balance does not change the value
+that `get_ionisation_ratecoeff()` gives for each `n_ejected`.
 
 <!-- test -->
 ```python

@@ -2328,14 +2328,15 @@ class SpencerFanoSolver:
 
             The chain has no stage above its top stage. Each ionisation of the top stage goes above
             the top stage. A built-in channel of a lower stage can also go above the top stage. Such
-            an ionisation is an energy loss in the matrix, and its ion goes to the top stage. A
+            an ionisation is an energy loss in the matrix. After it, the ion is in the top stage. A
             channel of add_ionisation_channel() for a lower stage must end in a stage of the chain.
 
             Extend the chain until few ionisations go above the top stage. If more than 1 % of the
-            ionisations of the element go above the top stage, solve() gives a warning. A
-            coefficient outside the plausible range of an atomic ion also gives a warning. The
-            balance does not include thermal collisional ionisation, photoionisation, or charge
-            exchange. Thus these populations depend on the deposition rate density.
+            ionisations of the element go above the top stage, solve() gives a warning. The new top
+            stage also ionises, so a longer chain can give the warning again. A coefficient outside
+            the plausible range of an atomic ion also gives a warning. The balance does not include
+            thermal collisional ionisation, photoionisation, or charge exchange. Thus these
+            populations depend on the deposition rate density.
 
         Every stage gets the built-in ionisation channels, unless builtin_channels is False: then
         add the channels of each stage yourself with add_ionisation() or add_ionisation_channel()
@@ -3164,25 +3165,25 @@ class SpencerFanoSolver:
         deposition = self.deposition_ev_per_s_per_cm3
         rate_total = 0.0
         rate_lower_leaving = 0.0
+        # The stage that the longer chain must reach. A channel of the top stage counts also with a rate
+        # of zero. In the longer chain, that stage is a lower stage, and a channel of
+        # add_ionisation_channel() for a lower stage must end in a stage of the chain. A built-in
+        # channel of a lower stage has no such rule, so it counts only if its ionisations occur.
+        stage_needed = top + max(
+            (channel.n_ejected for channel in self._ionisation_channels.get((Z, top), [])), default=1
+        )
         for ion_stage in element.ion_stages[:-1]:
             for n_ejected, ratecoeff in element.ratecoeffs_per_deposition[ion_stage].items():
                 rate = self.ionpopdict[(Z, ion_stage)] * ratecoeff * deposition
                 rate_total += rate
                 if ion_stage + n_ejected > top:
                     rate_lower_leaving += rate
+                    if rate > 0.0:
+                        stage_needed = max(stage_needed, ion_stage + n_ejected)
         rate_top = self.ionpopdict[(Z, top)] * self._calculate_ionisation_ratecoeff(Z, top)
         rate_total += rate_top
         rate_leaving = rate_top + rate_lower_leaving
         if rate_leaving > BALANCE_TOP_STAGE_LEAK_WARN_FRACTION * rate_total:
-            # each channel must end in a stage of the longer chain
-            stage_needed = max(
-                top + 1,
-                *(
-                    ion_stage + channel.n_ejected
-                    for ion_stage in element.ion_stages
-                    for channel in self._ionisation_channels.get((Z, ion_stage), [])
-                ),
-            )
             _warn(
                 f"the ionisations that go above the top stage {top} of Z={Z} have a rate of {rate_leaving:.2e}"
                 f" /s/cm3. The ionisations of the top stage give {rate_top:.2e} /s/cm3. The ionisations of the"
