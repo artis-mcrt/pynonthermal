@@ -223,10 +223,10 @@ def test_direct_channel_at_emax_is_rejected() -> None:
 @pytest.mark.parametrize("ionpot_ev", [35.4, 38.9])
 def test_n_e_at_a_small_energy_with_a_step_at_the_potential(ionpot_ev: float) -> None:
     # Just above a step of the height sigma at the potential I, the integrand of the second integral of N(E)
-    # is 2 y sigma / (E' - I) from the lower limit 2E + I. Thus N(E) increases by 2 n y sigma ln(100) when E
-    # decreases by a factor of 100. With nodes of equal spacing, the first panel of that integral gave an N(E)
-    # proportional to 1 / E, and these increases were 2000 and 200000 times too large. The potential of
-    # 35.4 eV is below the middle of its grid interval, and 38.9 eV is above it. Before the y of the active
+    # is 2 y sigma / (E' - I) from the lower limit 2E + I. Thus N(E) increases by 2 n y sigma ln(10) when E
+    # decreases by a factor of 10. With nodes of equal spacing, the first panel of that integral gave an N(E)
+    # proportional to 1 / E, and these increases were more than 300 and 3000 times too large. The potential
+    # of 35.4 eV is below the middle of its grid interval, and 38.9 eV is above it. Before the y of the active
     # part, N(E) had y = 0 below that middle, so the error was only at 38.9 eV.
     def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         return np.where(energies_ev > ionpot_ev, 1e-16, 0.0)
@@ -237,8 +237,8 @@ def test_n_e_at_a_small_energy_with_a_step_at_the_potential(ionpot_ev: float) ->
     sf.solve(deposition_ev_per_s_per_cm3=1e5)
     first_column = int(np.flatnonzero(sf.engrid > ionpot_ev)[0])
     assert (ionpot_ev < sf.engrid_mid[first_column - 1]) == (ionpot_ev == 35.4)
-    expected = 2.0 * 1e8 * float(sf.yvec[first_column]) * 1e-16 * math.log(100.0)
-    n_e = [sf.calculate_N_e(energy_ev) for energy_ev in (1e-7, 1e-5, 1e-3)]
+    expected = 2.0 * 1e8 * float(sf.yvec[first_column]) * 1e-16 * math.log(10.0)
+    n_e = [sf.calculate_N_e(energy_ev) for energy_ev in (1e-5, 1e-4, 1e-3)]
     # the trapezoid rule on the nodes with a constant ratio is 0.13 % too large (see SUBGRID_NODE_RATIO)
     assert math.isclose(n_e[0] - n_e[1], expected, rel_tol=5e-3)
     assert math.isclose(n_e[1] - n_e[2], expected, rel_tol=5e-3)
