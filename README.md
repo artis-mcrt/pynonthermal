@@ -254,7 +254,8 @@ the lower level population `levelnumberdensity` in cm^-3, the cross sections `xs
 `sf.engrid_mid`, and the transition energy `epsilon_trans_ev` in eV.
 
 The solution itself is `sf.yvec` over `sf.engrid_mid`, both read-only arrays: `sf.yvec[j]` is the solution
-at the middle of the grid interval that starts at `sf.engrid[j]`. With `verbose=True` the
+at the middle of the grid interval that starts at `sf.engrid[j]`. The grid interval of the last value starts at
+`emax_ev`. No electron has an energy above `emax_ev`, so `sf.yvec[-1]` is zero. With `verbose=True` the
 solver prints the per-ion and per-shell breakdown as it analyses the solution.
 
 For a plot of your own, three arrays on `sf.engrid_mid` give the share of the deposited energy per unit
@@ -268,7 +269,8 @@ sf.get_d_etaexcitation_by_d_en_vec()  # to excitation
 ```
 
 The sum of the ionisation array times `sf.deltaen` is `get_frac_ionisation_tot()`, and the same is
-true for excitation. `plot_channels()` draws each array times the energy.
+true for excitation. `plot_channels()` draws each array times the energy. The last value of each array is
+zero, as `sf.yvec[-1]` is. `plot_yspectrum()` and `plot_channels()` do not plot that value.
 
 ### 6. Plot the solution
 
@@ -589,9 +591,11 @@ with pynonthermal.SpencerFanoSolver() as sf:
   `None` for an ion whose population the solver already holds.
 - `ionpot_ev`: the ionisation potential in eV, or the excitation energy of the autoionising level of an
   autoionisation channel. It must lie between `emin_ev` and `emax_ev`. The cross section of a
-  direct-ionisation channel must be zero at and below it. Any value in that range is allowed, so a
-  channel need not be a subshell of the built-in table; a total ionisation cross section for the ion
-  works too.
+  direct-ionisation channel must be zero at and below it. A channel need not be a subshell of the
+  built-in table; a total ionisation cross section for the ion works too. A direct ionisation must have
+  its potential below `sf.engrid[-2]`, the start of the last interval below `emax_ev`. If not, the solver
+  gives a `ValueError`, because the channel has no cross section in that interval, and no electron is
+  above `emax_ev`.
 - `xs_vec`: the cross section, non-negative and finite.
 - `channelkey`: any key that is unique within the ion, for the verbose output.
 - `n_ejected`, `level_energy_ev`, `auger_electron_energy_ev`, and `autoionisation`: the options of the
@@ -616,6 +620,12 @@ resolve that region with `npts` if it matters for your ion. `get_frac_heating()`
 `calculate_N_e()`, so the heating fraction needs no value between the grid points. An
 [autoionisation channel](#excitation-autoionisation) uses only the values on the grid, as
 `add_excitation()` does.
+
+The interval of the last column starts at `emax_ev`, and it has no electrons. Thus a transition of
+`add_excitation()` with `epsilon_trans_ev` above `sf.engrid_mid[-2]` has no effect, and the solver gives no
+error. Such a transition from the level data can have a key in `excitationlists`, with a rate coefficient
+of zero. For a primary energy at or above `sf.engrid_mid[-2]`, `sf.calculate_N_e()` uses the cross section
+of the grid at `sf.engrid_mid[-2]`, for a function and for an array.
 
 The solver keeps the Lorentzian secondary-electron distribution of [Kozma and Fransson (1992, ApJ, 390, 602–621, doi:10.1086/171311)](https://ui.adsabs.harvard.edu/abs/1992ApJ...390..602K/abstract) (their equation 4),
 whose width comes from `pynonthermal.collion.get_J()`. The matrix fill integrates that distribution
