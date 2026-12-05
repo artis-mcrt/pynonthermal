@@ -1693,11 +1693,13 @@ class SpencerFanoSolver:
                     self.engrid_mid, transition, use_collstrengths=use_collstrengths
                 )
             except (OverflowError, ZeroDivisionError) as exc:
-                # the oscillator strength of a permitted transition has the factor 1 / epsilon_trans_ev^2. For a
-                # very small energy, a bare ZeroDivisionError or OverflowError did not name the transition.
+                # the cross section has the factor 1 / lower_g. For a permitted transition without a collision
+                # strength, the oscillator strength also has the factor 1 / epsilon_trans_ev^2. A lower_g of zero or
+                # a very small energy gave a bare ZeroDivisionError or OverflowError, which did not name the transition.
                 msg = (
-                    f"epsilon_trans_ev of transition {transitionkey} of Z={Z} ion_stage {ion_stage} is"
-                    f" {transition['epsilon_trans_ev']} eV, which is too small for a finite cross section"
+                    f"The cross section of transition {transitionkey} of Z={Z} ion_stage {ion_stage} has no finite"
+                    f" value for epsilon_trans_ev={transition['epsilon_trans_ev']} eV and"
+                    f" lower_g={transition['lower_g']}. The cause is a lower_g of zero or a very small energy."
                 )
                 raise ValueError(msg) from exc
             # get_xs_on_grid() checks the cross section (finite, non-negative, on the grid) and returns a

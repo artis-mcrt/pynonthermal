@@ -1,6 +1,7 @@
 """Check that the excitations from the level data include the transitions below emin_ev."""
 
 import math
+import re
 
 import numpy as np
 import polars as pl
@@ -171,11 +172,12 @@ def test_verbose_output_counts_the_excluded_transitions(capsys: pytest.CaptureFi
     assert "including Z=8 ion_stage 2 (O II) excitation with T 6000.0 K (ntransitions 2," in output
 
 
-@pytest.mark.parametrize("epsilon_trans_ev", [1e-170, 1e-160])
-def test_very_small_transition_energy_raises_a_named_error(epsilon_trans_ev: float) -> None:
+@pytest.mark.parametrize(("epsilon_trans_ev", "lower_g"), [(1e-170, 1.0), (1e-160, 1.0), (0.5, 0.0)])
+def test_cross_section_without_a_finite_value_raises_a_named_error(epsilon_trans_ev: float, lower_g: float) -> None:
     # The oscillator strength of a permitted transition without a collision strength has the factor
     # 1 / epsilon_trans_ev^2. An energy of 1e-170 eV gave a bare ZeroDivisionError, and 1e-160 eV gave a bare
     # OverflowError. Before the level data kept the transitions below emin_ev, the filter excluded such a row.
+    # A lower_g of zero also gave a bare ZeroDivisionError, for each energy.
     levels = pl.DataFrame({"levelindex": [0, 1, 2], "energy_ev": [0.0, epsilon_trans_ev, 4.0], "g": [1.0, 3.0, 5.0]})
     transitions = pl.DataFrame(
         {
@@ -185,14 +187,18 @@ def test_very_small_transition_energy_raises_a_named_error(epsilon_trans_ev: flo
             "collstr": [-1.0, -1.0],
             "forbidden": [0, 0],
             "epsilon_trans_ev": [4.0, epsilon_trans_ev],
-            "lower_g": [1.0, 1.0],
+            "lower_g": [1.0, lower_g],
             "upper_g": [5.0, 3.0],
         }
     )
     sf = _get_solver()
     sf.set_temperature(TEMPERATURE)
     sf.set_atomic_data(adata_polars=_level_table(levels, transitions))
-    with pytest.raises(ValueError, match=r"epsilon_trans_ev of transition \(0, 1\) of Z=8 ion_stage 2 is .* eV"):
+    message = (
+        "The cross section of transition (0, 1) of Z=8 ion_stage 2 has no finite value for"
+        f" epsilon_trans_ev={epsilon_trans_ev} eV and lower_g={lower_g}."
+    )
+    with pytest.raises(ValueError, match=re.escape(message)):
         sf.add_ion_excitation(8, 2, n_ion=N_ION)
     # the rejected call leaves the solver unchanged
     assert (8, 2) not in sf.excitationlists
