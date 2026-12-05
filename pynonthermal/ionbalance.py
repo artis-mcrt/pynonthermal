@@ -25,7 +25,8 @@ ratio coefficient c_j and every other C_{j,i} is zero.
 The Saha equation describes a gas whose ionisation is thermal, which a gas with non-thermal
 ionisation is not. SpencerFanoSolver.add_element() therefore has no Saha rule, and
 get_saha_ion_fractions() gives the LTE populations of one element for a comparison with the
-populations that the solver finds.
+populations that the solver finds. It uses the logarithm of each Saha ratio coefficient, because
+the coefficient at a low temperature is below the range of double precision.
 """
 
 import math
@@ -61,6 +62,11 @@ _N_BISECTION_STEPS: int = 100
 # populations are smooth in ln(n_e), so a wide bracket costs only steps.
 _N_E_LOWER_BRACKET_FRACTION: float = 1e-60
 
+# the lowest ln(n_e) of the root find of get_saha_ion_fractions(). The logarithm of the smallest double is
+# about -744.4. An element density and an ionised fraction in the range of double precision give a free
+# electron density with a logarithm above -1489. Below this limit, each ionised fraction is thus 0.0.
+_LN_N_E_SAHA_MIN: float = -1500.0
+
 
 def get_saha_factor(temperature: float, ionpot_ev: float, partfunc_lower: float, partfunc_upper: float) -> float:
     """Get the Saha ratio coefficient n_{i+1} n_e / n_i [cm^-3] of two adjacent ion stages.
@@ -69,7 +75,8 @@ def get_saha_factor(temperature: float, ionpot_ev: float, partfunc_lower: float,
     the factor 2 is the statistical weight of the free electron.
 
     The result is 0.0 below the range of double precision and math.inf above it. A subnormal result,
-    below about 2.2e-308, has fewer significant digits than a normal double.
+    below about 2.2e-308, has fewer significant digits than a normal double. get_saha_ion_fractions()
+    uses the logarithm of the coefficient, so these limits do not apply to its fractions.
 
     temperature:
         the temperature in K
@@ -78,6 +85,17 @@ def get_saha_factor(temperature: float, ionpot_ev: float, partfunc_lower: float,
     partfunc_lower, partfunc_upper:
         the partition functions U_i and U_{i+1} of the lower and the upper stage
     """
+    ln_saha_factor = _get_ln_saha_factor(temperature, ionpot_ev, partfunc_lower, partfunc_upper)
+    try:
+        return math.exp(ln_saha_factor)
+    except OverflowError:
+        # the coefficient is above the range of double precision, so it is infinite
+        return math.inf
+
+
+def _get_ln_saha_factor(temperature: float, ionpot_ev: float, partfunc_lower: float, partfunc_upper: float) -> float:
+    # the logarithm of the Saha ratio coefficient of get_saha_factor(), after the checks of the arguments.
+    # The result is -inf if chi / (k_B T) is above the range of double precision.
     if _is_bool(temperature) or not 0.0 < temperature < math.inf:
         msg = f"temperature must be greater than zero and finite but is {temperature}"
         raise ValueError(msg)
@@ -105,14 +123,14 @@ def get_saha_factor(temperature: float, ionpot_ev: float, partfunc_lower: float,
         )
         raise ValueError(msg)
 
-    # The sum of the logarithms has one exponential. At a low temperature, the Boltzmann factor alone is below
-    # the range of double precision. The coefficient with the temperature factor can still be in the range. For
-    # hydrogen at 210 K, the product of the factors gave zero, and the coefficient is 3.297e-308. A coefficient
-    # below the range still gives zero.
+    # get_saha_factor() takes one exponential of the sum of the logarithms. At a low temperature, the Boltzmann
+    # factor alone is below the range of double precision. The coefficient with the temperature factor can still
+    # be in the range. For hydrogen at 210 K, the product of the factors gave zero, and the coefficient is
+    # 3.297e-308. A coefficient below the range still gives zero there.
     #
     # The two partition functions also have one logarithm each, because their ratio alone can be outside the
     # range. The division by the temperature is first, because chi / k_B alone can be above the range.
-    ln_saha_factor = (
+    return (
         math.log(2.0)
         + math.log(partfunc_upper)
         - math.log(partfunc_lower)
@@ -120,11 +138,6 @@ def get_saha_factor(temperature: float, ionpot_ev: float, partfunc_lower: float,
         + 1.5 * math.log(temperature)
         - ionpot_ev / temperature / K_B
     )
-    try:
-        return math.exp(ln_saha_factor)
-    except OverflowError:
-        # the coefficient is above the range of double precision, so it is infinite
-        return math.inf
 
 
 def get_ion_fractions(ratio_coeffs: Sequence[float], n_e: float) -> list[float]:
@@ -147,7 +160,9 @@ def get_ion_fractions(ratio_coeffs: Sequence[float], n_e: float) -> list[float]:
     _check_ratio_coeffs(ratio_coeffs)
 
     # a ratio coefficient is the only term of its cut (see get_ion_fractions_cuts())
-    return _get_ion_fractions_ln_terms([[(j, math.log(c))] if c > 0.0 else [] for j, c in enumerate(ratio_coeffs)], n_e)
+    return _get_ion_fractions_ln_terms(
+        [[(j, math.log(c))] if c > 0.0 else [] for j, c in enumerate(ratio_coeffs)], math.log(n_e)
+    )
 
 
 def _check_ratio_coeffs(ratio_coeffs: Sequence[float]) -> None:
@@ -178,7 +193,7 @@ def get_ion_fractions_cuts(cut_coeffs: Sequence[Sequence[float]], n_e: float) ->
         msg = f"n_e must be greater than zero and finite but is {n_e}"
         raise ValueError(msg)
 
-    return _get_ion_fractions_ln_terms(_get_ln_cut_terms(cut_coeffs), n_e)
+    return _get_ion_fractions_ln_terms(_get_ln_cut_terms(cut_coeffs), math.log(n_e))
 
 
 def _get_ln_cut_terms(cut_coeffs: Sequence[Sequence[float]]) -> list[list[tuple[int, float]]]:
@@ -202,10 +217,11 @@ def _get_ln_cut_terms(cut_coeffs: Sequence[Sequence[float]]) -> list[list[tuple[
     return ln_cut_terms
 
 
-def _get_ion_fractions_ln_terms(ln_cut_terms: Sequence[Sequence[tuple[int, float]]], n_e: float) -> list[float]:
-    # the fractions of get_ion_fractions_cuts() from the terms of _get_ln_cut_terms()
+def _get_ion_fractions_ln_terms(ln_cut_terms: Sequence[Sequence[tuple[int, float]]], ln_n_e: float) -> list[float]:
+    # the fractions of get_ion_fractions_cuts() from the terms of _get_ln_cut_terms() and ln(n_e). The
+    # argument is the logarithm, because get_saha_ion_fractions() can find an n_e below the range of
+    # double precision.
     # ln(n_i / n_1) for each stage, with -inf for a stage that no cut term reaches
-    ln_n_e = math.log(n_e)
     ln_relative = [0.0]
     for cut_terms in ln_cut_terms:
         terms = [ln_relative[i] + (ln_c - ln_n_e) for i, ln_c in cut_terms if ln_relative[i] > -math.inf]
@@ -410,11 +426,66 @@ def solve_charge_neutral_n_e_cuts(
         # the free electron density that the ion charges of the elements give at n_e
         total = 0.0
         for n_elem, lowest_stage, ln_cut_terms in chains:
-            fractions = _get_ion_fractions_ln_terms(ln_cut_terms, n_e)
+            fractions = _get_ion_fractions_ln_terms(ln_cut_terms, math.log(n_e))
             total += n_elem * sum((lowest_stage - 1 + index) * frac for index, frac in enumerate(fractions))
         return total
 
     return solve_charge_neutral_n_e(n_e_fixed, charge_density, charge_density_min, charge_density_max)
+
+
+def _solve_charge_neutral_ln_n_e(ln_n_elem: float, lowest_charge: int, ln_ratio_coeffs: Sequence[float]) -> float:
+    # the logarithm of the charge-neutral free electron density [cm^-3] of one element, with no other source of
+    # free electrons. ln_n_elem is the logarithm of the element density [cm^-3]. lowest_charge is the charge of
+    # the lowest stage. ln_ratio_coeffs holds the logarithm of each ratio coefficient of get_ion_fractions().
+    # The first logarithm must be finite. A logarithm of -inf is a coefficient of zero.
+    #
+    # solve_charge_neutral_n_e() has the same equation with doubles for n_e and for the charge density. Here
+    # each quantity is a logarithm, so a coefficient, a fraction, or n_e outside the range of double precision
+    # causes no error. The result is at least _LN_N_E_SAHA_MIN.
+
+    def residual(ln_n_e: float) -> float:
+        # ln(n_elem) + ln(mean charge) - ln(n_e), which decreases with ln(n_e) and is zero at the solution
+
+        # ln(n_i / n_lowest) for each stage, as in _get_ion_fractions_ln_terms()
+        ln_relative: list[float] = [0.0]
+        for ln_c in ln_ratio_coeffs:
+            ln_relative.append(ln_relative[-1] + (ln_c - ln_n_e))
+        ln_max = max(ln_relative)
+        ln_total = ln_max + math.log(sum(math.exp(value - ln_max) for value in ln_relative))
+        # the sum over the stages with a charge has its own largest term. In a gas that is almost neutral,
+        # each of these terms is below the range of double precision relative to the neutral stage.
+        ln_charged = [
+            (lowest_charge + index, value) for index, value in enumerate(ln_relative) if lowest_charge + index > 0
+        ]
+        ln_charged_max = max(value for _, value in ln_charged)
+        ln_charge = ln_charged_max + math.log(
+            sum(charge * math.exp(value - ln_charged_max) for charge, value in ln_charged)
+        )
+        return ln_n_elem + ln_charge - ln_total - ln_n_e
+
+    # the mean charge is at most the charge of the highest stage, so the residual is at most zero here
+    ln_upper = ln_n_elem + math.log(lowest_charge + len(ln_ratio_coeffs))
+    # At an ln(n_e) that is at most each finite ln c_i, no stage has a larger population than the highest
+    # stage that the coefficients reach. The mean charge is then at least 1/2. With ln(n_e) also at most
+    # ln(n_elem / 2), the residual is at least zero. Thus this lower bracket needs no search.
+    ln_lower = max(
+        _LN_N_E_SAHA_MIN, min(ln_n_elem - math.log(2.0), *(ln_c for ln_c in ln_ratio_coeffs if ln_c > -math.inf))
+    )
+    if residual(ln_lower) <= 0.0:
+        # the solution is the lower bracket, or it is below _LN_N_E_SAHA_MIN
+        return ln_lower
+
+    for _ in range(_N_BISECTION_STEPS):
+        ln_mid = 0.5 * (ln_lower + ln_upper)
+        if residual(ln_mid) > 0.0:
+            ln_lower = ln_mid
+        else:
+            ln_upper = ln_mid
+        # a relative width, as in solve_charge_neutral_n_e()
+        if ln_upper - ln_lower < 1e-15 * max(1.0, abs(ln_upper)):
+            break
+
+    return 0.5 * (ln_lower + ln_upper)
 
 
 def _get_lte_boltzmann_weights(
@@ -463,6 +534,10 @@ def get_saha_ion_fractions(
     solution), or n_elem, which finds the charge-neutral density of this element alone (the LTE
     state of the gas).
 
+    The calculation uses the logarithm of each ratio coefficient and of the free electron density.
+    Thus a fraction in the range of double precision is correct where the coefficient or the
+    charge-neutral free electron density is outside that range. A fraction below the range is 0.0.
+
     Z:
         the atomic number
     ion_stages:
@@ -486,9 +561,10 @@ def get_saha_ion_fractions(
     if (n_e is None) == (n_elem is None):
         msg = "give either n_e (the fractions at that free electron density) or n_elem (charge neutrality), not both"
         raise ValueError(msg)
-    # the chained comparison also rejects nan. The root find checks n_elem as well, but the cold gas
-    # below returns before it, and a bad density must not give plausible fractions.
-    if n_elem is not None and (_is_bool(n_elem) or not 0.0 < n_elem < math.inf):
+    # the chained comparison also rejects nan. A value of another type can be 0.0 or inf as a float, for
+    # example Fraction(1, 10**400). math.log() of 0.0 raises an error that names no argument, so the float
+    # has the same check.
+    if n_elem is not None and (_is_bool(n_elem) or not 0.0 < n_elem < math.inf or not 0.0 < float(n_elem) < math.inf):
         msg = f"n_elem must be greater than zero and finite but is {n_elem}"
         raise ValueError(msg)
     if not _is_integer(Z) or Z < 1:
@@ -550,26 +626,34 @@ def get_saha_ion_fractions(
         partfunc_of_stage[ion_stage] = partfunc
 
     ionpots_ev = _get_nist_ionisation_energies_ev_cached()
-    saha_factors = []
+    # the logarithm of each Saha ratio coefficient. The coefficient itself can be outside the range of double
+    # precision where a fraction is in the range. For example, the coefficient of hydrogen at 150 K is about
+    # 5.75e-439, and the ionised fraction at n_elem = 1e10 cm^-3 is 7.58e-225.
+    ln_saha_factors = []
     for ion_stage in stages[:-1]:
         ionpot_ev = ionpots_ev.get((Z, ion_stage))
         if ionpot_ev is None:
             msg = f"No NIST ionisation energy for Z={Z} ion_stage {ion_stage}"
             raise ValueError(msg)
-        saha_factors.append(
-            get_saha_factor(temperature, ionpot_ev, partfunc_of_stage[ion_stage], partfunc_of_stage[ion_stage + 1])
+        ln_saha_factors.append(
+            _get_ln_saha_factor(temperature, ionpot_ev, partfunc_of_stage[ion_stage], partfunc_of_stage[ion_stage + 1])
         )
 
     if n_e is None:
         assert n_elem is not None
-        if saha_factors[0] == 0.0:
-            # the Saha ratio coefficient of the lowest stage is below the range of double precision, so
-            # it is 0.0. Then each stage above it has a fraction of 0.0 at any free electron density.
-            # The true fraction can be in the range, for example about 7.6e-225 for hydrogen at 150 K
-            # and n_elem = 1e10 cm^-3. If the chain starts at the neutral atom, the free electron
-            # density is zero, and the root find has no bracket. The root find then raises an error,
-            # so this return gives the fractions.
+        if ln_saha_factors[0] == -math.inf:
+            # the Saha ratio coefficient of the lowest stage is exactly zero, so each atom is in the lowest
+            # stage. If that stage is neutral, the free electron density is zero, and the equation of the
+            # root find has no solution.
             return {ion_stage: 1.0 if index == 0 else 0.0 for index, ion_stage in enumerate(stages)}
-        n_e = solve_charge_neutral_n_e_ratios(0.0, [(n_elem, stages[0], saha_factors)])
+        ln_n_e = _solve_charge_neutral_ln_n_e(math.log(n_elem), stages[0] - 1, ln_saha_factors)
+    else:
+        # the same check as get_ion_fractions(), which this function does not call
+        if _is_bool(n_e) or not 0.0 < n_e < math.inf:
+            msg = f"n_e must be greater than zero and finite but is {n_e}"
+            raise ValueError(msg)
+        ln_n_e = math.log(n_e)
 
-    return dict(zip(stages, get_ion_fractions(saha_factors, n_e), strict=True))
+    # a ratio coefficient is the only term of its cut, and a coefficient of zero gives no term
+    ln_cut_terms = [[(j, ln_c)] if ln_c > -math.inf else [] for j, ln_c in enumerate(ln_saha_factors)]
+    return dict(zip(stages, _get_ion_fractions_ln_terms(ln_cut_terms, ln_n_e), strict=True))
