@@ -380,21 +380,7 @@ def solve_upper_triangular(
     diag_add lets a purely diagonal term (like the free-electron loss function) be applied
     without copying a into a second npts x npts matrix just to modify its diagonal.
     """
-    # scipy.linalg.solve_triangular rejected these by default (check_finite and the LAPACK
-    # singularity flag); without the checks, bad inputs would propagate nan/inf into the
-    # solution silently instead of raising
-    if not np.isfinite(a).all() or not np.isfinite(b).all():
-        msg = "matrix and right-hand side must be finite (no nan or inf entries)"
-        raise ValueError(msg)
-    if diag_add is not None and not np.isfinite(diag_add).all():
-        msg = "diagonal addition must be finite (no nan or inf entries)"
-        raise ValueError(msg)
-    diag = np.diagonal(a)
-    if diag_add is not None:
-        diag = diag + diag_add
-    if np.any(diag == 0.0):
-        msg = "matrix is singular: zero on the diagonal"
-        raise np.linalg.LinAlgError(msg)
+    diag = _check_triangular_inputs(a, b, diag_add)
     n = b.shape[0]
     x = np.zeros(n, dtype=np.float64)
     for i in range(n - 1, -1, -1):
@@ -404,6 +390,32 @@ def solve_upper_triangular(
         # coefficients with the already-solved higher-index part of x
         x[i] = (b[i] - a[i, i + 1 :] @ x[i + 1 :]) / diag[i]
     return x
+
+
+def _check_triangular_inputs(
+    a: npt.NDArray[np.float64] | None,
+    b: npt.NDArray[np.float64],
+    diag_add: npt.NDArray[np.float64] | None,
+) -> npt.NDArray[np.float64]:
+    # make the checks of solve_upper_triangular() and return the diagonal of a + diag(diag_add). A value of
+    # None for a is a matrix of zeros. The function then reads no matrix, so the heating-only solve needs
+    # only linear memory.
+    # scipy.linalg.solve_triangular rejected these by default (check_finite and the LAPACK
+    # singularity flag); without the checks, bad inputs would propagate nan/inf into the
+    # solution silently instead of raising
+    if (a is not None and not np.isfinite(a).all()) or not np.isfinite(b).all():
+        msg = "matrix and right-hand side must be finite (no nan or inf entries)"
+        raise ValueError(msg)
+    if diag_add is not None and not np.isfinite(diag_add).all():
+        msg = "diagonal addition must be finite (no nan or inf entries)"
+        raise ValueError(msg)
+    diag = np.zeros_like(b) if a is None else np.diagonal(a)
+    if diag_add is not None:
+        diag = diag + diag_add
+    if np.any(diag == 0.0):
+        msg = "matrix is singular: zero on the diagonal"
+        raise np.linalg.LinAlgError(msg)
+    return diag
 
 
 def _add_scaled_upper_triangle(
@@ -689,7 +701,7 @@ class SpencerFanoSolver:
 
         # In the heating-only approximation each matrix term is zero, and the equation is diagonal (see
         # _solve_matrix()). The matrix is then a read-only view of one zero with the full shape, so the solver
-        # needs only linear storage. At 4096 points a matrix of zeros is 128 mebibytes.
+        # needs only linear memory. At 4096 points a matrix of zeros is 128 mebibytes.
         # All entries of the view share the one zero. The zero is in an immutable buffer, so numpy refuses to
         # make the view writeable. A write would otherwise change each entry.
         self.sfmatrix = (
@@ -860,10 +872,14 @@ class SpencerFanoSolver:
         # transitions. A fill that stopped part-way leaves the matrix and the records out of step. A later update
         # adds only the change of each population, so it cannot correct that.
         npts = len(self.engrid)
-        if not self.heating_only_approximation:
-            # in the heating-only approximation no fill writes to the matrix, so it stays a view of one zero
-            # (see __init__). The loop of the balanced elements below still sets their records.
-            self.sfmatrix = np.zeros((npts, npts))
+        # in the heating-only approximation no fill writes to the matrix, so it is again a view of one zero (see
+        # __init__). The assignment also replaces a matrix that the caller assigned. The loop of the balanced
+        # elements below still sets their records.
+        self.sfmatrix = (
+            np.broadcast_to(np.frombuffer(bytes(8)), (npts, npts))
+            if self.heating_only_approximation
+            else np.zeros((npts, npts))
+        )
         bands: dict[int, tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]] = {}
         for (Z, _), transitions in self.excitationlists.items():
             if Z in self._balanced_elements:
@@ -2932,17 +2948,13 @@ class SpencerFanoSolver:
         if self.heating_only_approximation:
             # the matrix is zero, so the loss function alone is the diagonal of the equation, and each row
             # gives its y with one division. The triangular solve gave the same y from a matrix of zeros.
-            # The checks are those of solve_upper_triangular(), so a bad input raises as it does there.
-            if not np.isfinite(self.rhsvec).all():
-                msg = "matrix and right-hand side must be finite (no nan or inf entries)"
+            # The division broadcasts a right-hand side of a different shape, and the triangular solve raised
+            # for one. The other checks are those of solve_upper_triangular(), so a bad value raises as it
+            # does there.
+            if np.shape(self.rhsvec) != lossvec.shape:
+                msg = f"rhsvec has the shape {np.shape(self.rhsvec)}, but the energy grid has the shape {lossvec.shape}"
                 raise ValueError(msg)
-            if not np.isfinite(lossvec).all():
-                msg = "diagonal addition must be finite (no nan or inf entries)"
-                raise ValueError(msg)
-            if np.any(lossvec == 0.0):
-                msg = "matrix is singular: zero on the diagonal"
-                raise np.linalg.LinAlgError(msg)
-            yvec_reference = self.rhsvec / lossvec
+            yvec_reference = self.rhsvec / _check_triangular_inputs(None, self.rhsvec, lossvec)
         else:
             yvec_reference = solve_upper_triangular(self.sfmatrix, self.rhsvec, diag_add=lossvec)
         self.yvec = yvec_reference * self.deposition_ev_per_s_per_cm3 / self.E_init_ev

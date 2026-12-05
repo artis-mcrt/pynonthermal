@@ -1,5 +1,6 @@
-"""Check the storage of the heating-only approximation and the matrix fill of inactive shells."""
+"""Check the memory of the heating-only approximation and the matrix fill of inactive shells."""
 
+import gc
 import math
 import tracemalloc
 from unittest.mock import Mock
@@ -74,17 +75,34 @@ def test_heating_only_keeps_the_checks_of_the_triangular_solve(
         sf.solve(deposition_ev_per_s_per_cm3=1e5)
 
 
+@pytest.mark.parametrize("shape", [(), (1,), (64, 1), (1, 64)])
+@pytest.mark.parametrize("heating_only_approximation", [False, True])
+def test_heating_only_rejects_a_wrong_shape_of_the_right_hand_side(
+    heating_only_approximation: bool, shape: tuple[int, ...]
+) -> None:
+    # the division broadcasts a right-hand side of each of these shapes, so it gave a spectrum and no error.
+    # The full solver is the reference. Its triangular solve raises an error of numpy for each shape.
+    sf = pynonthermal.SpencerFanoSolver(npts=64, emax_ev=1000, heating_only_approximation=heating_only_approximation)
+    sf.add_ionisation(8, 2, 1e8)
+    sf.rhsvec = np.ones(shape)
+    match = "rhsvec has the shape" if heating_only_approximation else None
+    with pytest.raises((ValueError, IndexError), match=match):
+        sf.solve(deposition_ev_per_s_per_cm3=1e5)
+
+
 def test_heating_only_needs_linear_storage() -> None:
     # a matrix of 4096 x 4096 values takes 128 mebibytes
     npts = 4096
     # the first solver reads the data files, which the later solvers share
     pynonthermal.SpencerFanoSolver(npts=10).add_ionisation(8, 2, 1e8)
-    # a trace that the caller started, for example with PYTHONTRACEMALLOC=1, stays on. The peak counts only
-    # the memory that the block below adds.
+    # a trace that the caller started, for example with PYTHONTRACEMALLOC=1, stays on. The peak is the largest
+    # increase of the traced memory in the block below. The collection frees the garbage of earlier tests first.
+    # Without it, a collection in the block can free that garbage, and the decrease can hide a new matrix.
     started_trace = not tracemalloc.is_tracing()
     if started_trace:
         tracemalloc.start()
     try:
+        gc.collect()
         tracemalloc.reset_peak()
         bytes_before = tracemalloc.get_traced_memory()[0]
         sf = pynonthermal.SpencerFanoSolver(npts=npts, heating_only_approximation=True)
@@ -106,12 +124,12 @@ def test_heating_only_balance_adds_nothing_to_the_matrix() -> None:
     sf.solve(deposition_ev_per_s_per_cm3=1e-30)
     assert not sf.sfmatrix.any()
     assert not sf._stage_matrices
-    assert math.isclose(sum(sf.get_ion_fractions(8).values()), 1.0, rel_tol=1e-9)
+    assert math.isclose(sf.get_frac_heating(), 1.0, rel_tol=1e-9)
 
 
 def test_heating_only_fill_after_an_interrupt_sets_the_records(monkeypatch: pytest.MonkeyPatch) -> None:
     # an interrupt in the balance of a heating-only solver marks the matrix as stale. The next add call fills
-    # the matrix again. The matrix stays a view of one zero, and the level populations agree with ionpopdict.
+    # the matrix again. The matrix is then a view of one zero, and the level populations agree with ionpopdict.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=3000, npts=300, heating_only_approximation=True)
     sf.set_temperature(3000)
     sf.set_atomic_data(use_collstrengths=False)
@@ -133,17 +151,32 @@ def test_heating_only_fill_after_an_interrupt_sets_the_records(monkeypatch: pyte
     monkeypatch.undo()
     assert sf._sfmatrix_stale
 
+    # the fill also replaces a matrix that the caller assigned
+    sf.sfmatrix = np.ones((300, 300))
     sf.add_ionisation(1, 1, 1e5)
     assert not sf._sfmatrix_stale
     assert not sf.sfmatrix.flags.writeable
     assert sf.sfmatrix.strides == (0, 0)
+    assert not sf.sfmatrix.any()
     for ion_stage, templates in element.excitation_templates.items():
         n_ion = sf.ionpopdict[8, ion_stage]
         for transitionkey, template in templates.items():
             assert sf.excitationlists[8, ion_stage][transitionkey].levelnumberdensity == n_ion * template.popfrac
     sf.solve(deposition_ev_per_s_per_cm3=1e3)
     assert not sf.sfmatrix.flags.writeable
-    assert math.isclose(sum(sf.get_ion_fractions(8).values()), 1.0, rel_tol=1e-9)
+    # the reference has the same calls and no interrupt. A solver with a solution rejects each add call, so
+    # the reference calls add_ionisation() before its solve().
+    reference = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=3000, npts=300, heating_only_approximation=True)
+    reference.set_temperature(3000)
+    reference.set_atomic_data(use_collstrengths=False)
+    reference.add_element(8, 1e8, recomb_ratecoeffs={2: 1e-12, 3: 3e-12, 4: 5e-12}, excitation=True)
+    reference.add_ionisation(1, 1, 1e5)
+    reference.solve(deposition_ev_per_s_per_cm3=1e3)
+    assert sf.ionpopdict.keys() == reference.ionpopdict.keys()
+    np.testing.assert_allclose(
+        list(sf.ionpopdict.values()), [reference.ionpopdict[ion] for ion in sf.ionpopdict], rtol=1e-9, atol=0.0
+    )
+    np.testing.assert_allclose(sf.yvec, reference.yvec, rtol=1e-9, atol=0.0)
 
 
 def test_inactive_shells_have_no_matrix_fill(monkeypatch: pytest.MonkeyPatch) -> None:
