@@ -26,8 +26,8 @@ NOTEBOOK_RESULT_LABELS = {
     # and the ionisation rate coefficient of two stages. The energy sum is one to rounding also with an error
     # in these results. Thus the test compares these lines and not the energy sum.
     #
-    # The saved values of these lines are far from a rounding limit of the last digit that the notebook shows.
-    # In units of that digit, each line of the other stages has a value that is nearer to such a limit.
+    # Each line of the other stages has a value that is near a rounding limit of the last digit that the
+    # notebook shows. In units of that digit, the saved values of these lines are farther from such a limit.
     "fe_ionbalance_sn1a.ipynb": (
         "iron number density:",
         "cobalt number density:",
@@ -99,5 +99,5 @@ def test_notebook(notebook: str, capsys: pytest.CaptureFixture[str]) -> None:
     ).splitlines()
     for label in NOTEBOOK_RESULT_LABELS[notebook]:
         saved = [line for line in saved_lines if line.startswith(label)]
-        assert len(saved) == 1, f"{notebook} must show one result for {label}"
+        assert len(saved) == 1, f"{notebook} must show one result for {label!r}"
         assert [line for line in calculated_lines if line.startswith(label)] == saved
