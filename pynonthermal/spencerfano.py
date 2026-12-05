@@ -369,6 +369,15 @@ NPTS_SUBGRID_PER_J: int = 32
 # few J above it.
 NCELLS_SECOND_INTEGRAL_SUBGRID: int = 2
 
+# calculate_N_e() uses a lowest energy in the ionisation integrals of each channel (see
+# SpencerFanoSolver._calculate_N_e()). It is the larger of the first fraction of emin_ev and the second
+# fraction of the ionisation potential I of the channel. The second fraction keeps the digits of the energy
+# in the sum 2E + I. The first fraction decreases the quadrature error at the lowest energy if the cross
+# section has a step or a square root at I. For a cross section that increases linearly from I, the first
+# fraction moves N(0) slightly away from the limit.
+N_E_ZERO_ENERGY_EMIN_FRACTION: float = 1e-6
+N_E_ZERO_ENERGY_IONPOT_FRACTION: float = 1e-11
+
 
 def solve_upper_triangular(
     a: npt.NDArray[np.float64],
@@ -3237,6 +3246,25 @@ class SpencerFanoSolver:
         multiple ionisation, and the electrons of an autoionisation). calculate_frac_heating() adds
         the energy of those electrons at or below emin_ev in a different term.
 
+        The ionisation integrals of each channel use a lowest energy. It is the larger of 1e-6 emin_ev
+        (N_E_ZERO_ENERGY_EMIN_FRACTION) and 1e-11 times the ionisation potential of the channel
+        (N_E_ZERO_ENERGY_IONPOT_FRACTION). For an energy below the lowest energy, these integrals are equal
+        to their values at the lowest energy. The terms of the excitations and of the autoionisation
+        channels use the energy of the call. Thus such a term with an energy loss of exactly emax_ev is in
+        N(0), but not in the limit from positive energies.
+
+        N(0) is approximately equal to the limit from positive energies if each ionisation cross section
+        increases linearly from zero at or above its ionisation potential. The built-in ionisation cross
+        sections do this. A square root at the ionisation potential gives a finite limit, but N(0) can then
+        be too large (by 19 % in one test).
+
+        The integrand of an ionisation integral can have a step at the ionisation potential. A cross section
+        function with a step there gives it if the ionisation potential is at or above the middle energy of
+        its grid interval. An array gives it if the ionisation potential is above that middle energy, because
+        the method interpolates linearly between the energies of engrid_mid. N(E) then increases as ln(1/E)
+        at a small energy, and the limit is infinite. The quadrature also has an error in proportion to 1/E
+        there. For an array of a smooth cross section, N(0) was up to 4e4 times the value for a function.
+
         calculate_frac_heating() does not call this method. It adds an energy for the electrons that
         appear below emin_ev, and that energy is not the integral of E N(E) from zero to emin_ev. The
         energy also has a part from the electrons that appear in the first grid interval above emin_ev.
@@ -3273,12 +3301,24 @@ class SpencerFanoSolver:
         # equation's lambda limit computed as enlambda below), and the secondaries of
         # ionisations by primaries above 2E + I.
         # not valid for energy > E_0
-        if energy_ev == 0.0:
-            return 0.0
-
         N_e = 0.0
         e_min = float(self.engrid[0])
         e_max = float(self.engrid[-1])
+        # N(E) at zero energy is approximately its limit from positive energies. At exactly zero, the second
+        # ionisation integral starts at the ionisation potential, where the secondary-electron distribution is
+        # singular and the cross section is zero. The quadrature cannot use that point. At a very small energy,
+        # the sum 2E + I loses the digits of E. Thus each channel uses a lowest energy in its ionisation
+        # integrals (see N_E_ZERO_ENERGY_EMIN_FRACTION). An earlier version of the method gave zero at E = 0.
+        #
+        # For the built-in cross sections, the relative difference of N(0) from the limit is approximately
+        # 1e-6 emin_ev (dN/dE)/N. It was at most 7e-6 for emin_ev up to 16 eV, and up to 2e-4 for O VIII with
+        # emin_ev = 500 eV. This limit is the limit of the quadrature. With finer sub-grids, N(0) changed by
+        # up to 4e-3. The docstring of calculate_N_e() describes the error for other cross sections.
+        #
+        # The terms of the excitations and of the autoionisation channels have no such point, so they use
+        # the energy of the call. If these terms use the lowest energy, a term with an energy loss just below
+        # e_max is outside the grid.
+        energy_band_ev = energy_ev
         e_mid_min = float(self.engrid_mid[0])
         deltaen = float(self.deltaen)
         lastindex = len(self.engrid) - 2
@@ -3327,7 +3367,7 @@ class SpencerFanoSolver:
             transitions = self.excitationlists.get((Z, ion_stage), {})
             for trans in transitions.values():
                 loss_ev = trans.epsilon_trans_ev
-                # Interpolate the product of y and the cross section at energy_ev + epsilon_trans_ev (see
+                # Interpolate the product of y and the cross section at energy_band_ev + epsilon_trans_ev (see
                 # y_times_xs()). The two ionisation integrals below also use values between the grid
                 # points. Do not snap down to the grid point under that energy.
                 #
@@ -3336,7 +3376,7 @@ class SpencerFanoSolver:
                 # An earlier version of the method snapped down. On the helium benchmark at E = 0.25 eV,
                 # 280 of 296 transitions then had no term, and these transitions gave 43 % of N_e.
                 # the level population is absolute, so this term is not scaled by n_ion below
-                N_e += trans.levelnumberdensity * y_times_xs(energy_ev + trans.epsilon_trans_ev, trans.xs_vec)
+                N_e += trans.levelnumberdensity * y_times_xs(energy_band_ev + trans.epsilon_trans_ev, trans.xs_vec)
 
             for channel in self._ionisation_channels.get((Z, ion_stage), ()):
                 ionpot_ev = channel.ionpot_ev
@@ -3347,9 +3387,13 @@ class SpencerFanoSolver:
                     # term above, with the ion population as the level population, and it has no
                     # secondary integrals. The cross section comes from the grid array, as for an
                     # excitation, so the two terms agree to machine precision.
-                    N_e_ion += y_times_xs(energy_ev + ionpot_ev, channel.xs_grid)
+                    N_e_ion += y_times_xs(energy_band_ev + ionpot_ev, channel.xs_grid)
                     continue
 
+                # the larger of the energy of the call and the lowest energy (see N_E_ZERO_ENERGY_EMIN_FRACTION)
+                energy_ev = max(
+                    energy_band_ev, N_E_ZERO_ENERGY_EMIN_FRACTION * e_min, N_E_ZERO_ENERGY_IONPOT_FRACTION * ionpot_ev
+                )
                 enlambda = min(e_max - energy_ev, energy_ev + ionpot_ev)
                 J = channel.J_ev
 
