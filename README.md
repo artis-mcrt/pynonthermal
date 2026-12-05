@@ -589,7 +589,8 @@ with pynonthermal.SpencerFanoSolver() as sf:
 - `Z` and `ion_stage`: the ion that the channel ionises, and `n_ion`: its number density in cm^-3, or
   `None` for an ion whose population the solver already holds.
 - `ionpot_ev`: the ionisation potential in eV, or the excitation energy of the autoionising level of an
-  autoionisation channel. It must lie between `emin_ev` and `emax_ev`. The cross section of a
+  autoionisation channel. It must lie between `emin_ev` and `emax_ev`, and that of a direct ionisation
+  must be below `emax_ev`. The cross section of a
   direct-ionisation channel must be zero at and below it. Any value in that range is allowed, so a
   channel need not be a subshell of the built-in table; a total ionisation cross section for the ion
   works too.

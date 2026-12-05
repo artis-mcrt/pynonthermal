@@ -9,8 +9,8 @@ import pytest
 import pynonthermal
 
 
-# The grid interval that contains the potential of 14 eV is from 10.2 eV to 15.2 eV. The add call reads the
-# cross section at 16 energies from 14.04 eV to 15.21 eV, with a spacing of 0.078 eV. The matrix reads it at
+# The grid interval that contains the potential of 14 eV is from 10.2 eV to 15.2 eV. add_ionisation_channel()
+# reads the cross section at 16 energies from 14.04 eV to 15.21 eV, with a spacing of 0.078 eV. The matrix reads it at
 # the middles of the next intervals, 17.8 eV and 22.8 eV. At 0.1 eV, the first integral of N(E) reads the
 # cross section from 14.1 eV to 14.2 eV. The second integral reads it above 14.2 eV.
 @pytest.mark.parametrize(
@@ -22,7 +22,7 @@ import pynonthermal
 def test_invalid_cross_section_between_grid_points(
     invalid_value: float, window_ev: tuple[float, float], match_ev: str
 ) -> None:
-    # each window of invalid values is between the energies that the add call and the matrix read
+    # each window of invalid values is between the energies that add_ionisation_channel() and the matrix read
     def xs(energy: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         u = energy / 14.0
         values = np.where(energy > 14.0, 1e-17 * np.log(np.maximum(u, 1.0)) / u, 0.0)
@@ -87,8 +87,8 @@ def test_wrong_cross_section_shape_in_the_threshold_interval() -> None:
 
 
 def test_function_that_ignores_its_argument() -> None:
-    # The function gives its values on the grid for each argument. The probe of the add call finds this
-    # before the term of the active part reads the function.
+    # The function gives its values on the grid for each argument. The probe of add_ionisation_channel() finds
+    # this before the term of the active part reads the function.
     sf = pynonthermal.SpencerFanoSolver(npts=100, emin_ev=0.1, emax_ev=500)
     values = np.where(sf.engrid_mid > 14.0, 1e-17, 0.0)
 

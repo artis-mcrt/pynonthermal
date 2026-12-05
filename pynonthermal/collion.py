@@ -393,8 +393,8 @@ MULTIPLE_IONPOT_REL_TOL: float = 0.01
 # (see IonisationChannel.from_xs()). The active part is the range from the potential to the first grid point
 # above it. The energies are the middles of equal sub-intervals of the active part. A feature that is
 # narrower than one sub-interval can be between two energies, and the integral then does not have it. Each
-# other grid interval has one energy, so the active part has 16 times the resolution of the grid at most. A
-# finer grid resolves a narrower feature.
+# other grid interval has one energy, so the active part has at least 16 times the resolution of the grid. A
+# finer grid resolves a narrower feature. The value must be at least 1.
 NPTS_THRESHOLD_INTERVAL: int = 16
 
 
@@ -690,9 +690,9 @@ class IonisationChannel:
         arr_enev_mid.flags.writeable = False
         xs_grid = get_xs_on_grid(xs, arr_enev_mid, name)
 
-        # The term of the active part below and calculate_N_e() evaluate the cross section between the points
-        # of the energy grid. A function that ignores its argument fails there. The probe runs before them, so
-        # that its message gives the cause.
+        # The term of the active part below and calculate_N_e() evaluate the cross section between the grid
+        # points. A function that ignores its argument fails there. The probe runs before them, so that its
+        # message gives the cause.
         probe_enev = np.linspace(float(arr_enev[0]), float(arr_enev[-1]), num=3 if len(arr_enev) != 3 else 4)
         probe_xs = np.asarray(xs(probe_enev), dtype=np.float64)
         if probe_xs.shape != probe_enev.shape:
@@ -723,18 +723,28 @@ class IonisationChannel:
             # that column also gets the integral of the cross section over the active part, divided by the grid
             # spacing. With no such term, a cross section that is narrower than one interval above its
             # potential had no ionisation.
+            #
             # The column comes from the same comparison as the mask above. np.searchsorted compares in float64,
             # and on a float32 grid it found a column that the mask set to zero.
             first_column = int(np.count_nonzero(arr_enev <= ionpot_ev))
+            # with no energy, the mean below was nan, and the matrix then held nan
+            if NPTS_THRESHOLD_INTERVAL < 1:
+                msg = f"NPTS_THRESHOLD_INTERVAL must be at least 1 but is {NPTS_THRESHOLD_INTERVAL}"
+                raise ValueError(msg)
             if 0 < first_column < len(arr_enev):
                 width_active = float(arr_enev[first_column]) - ionpot_ev
                 arr_enev_active = ionpot_ev + width_active * (np.arange(NPTS_THRESHOLD_INTERVAL) + 0.5) / (
                     NPTS_THRESHOLD_INTERVAL
                 )
                 arr_enev_active.flags.writeable = False
-                # these energies are between the points of the grid, so the message of a bad value gives its energy
-                xs_active = _evaluate_xs(xs, arr_enev_active, name)
-                xs_grid[first_column] += float(xs_active.mean()) * width_active / float(arr_enev[1] - arr_enev[0])
+                # For a potential that is a small number of rounding steps below the grid point, the first
+                # energies round to ionpot_ev. The function then got a call at its potential, where it can be
+                # singular. The term of such an active part is below the rounding of the column, so it has no
+                # effect on the result.
+                if arr_enev_active[0] > ionpot_ev:
+                    # these energies are between the grid points, so the message of a bad value gives its energy
+                    xs_active = _evaluate_xs(xs, arr_enev_active, name)
+                    xs_grid[first_column] += float(xs_active.mean()) * width_active / float(arr_enev[1] - arr_enev[0])
         xs_grid.flags.writeable = False
 
         # the warning comes after the last check, so that a rejected call gives only its error

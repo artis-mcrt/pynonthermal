@@ -103,7 +103,7 @@ def test_array_cross_section_in_the_threshold_interval() -> None:
         sf.add_ionisation_channel(8, 2, 1e8, 35.4, xs(sf.engrid_mid) if use_array else xs)
         first_column = int(np.flatnonzero(sf.engrid > 35.4)[0])
         xs_first_column.append(sf._ionisation_channels[8, 2][0].xs_grid[first_column])
-        # the term of the active part adds 19 % to the value at the middle of the interval
+        # the term of the active part adds 19 % (function) or 17 % (array) to the value at the middle of the interval
         assert xs_first_column[-1] > 1.1 * xs(sf.engrid_mid[first_column : first_column + 1])[0]
         sf.solve(deposition_ev_per_s_per_cm3=1e5)
         assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
@@ -161,6 +161,8 @@ def test_n_e_has_the_ionisations_of_the_active_part() -> None:
     # the ionisation rate. N(E) had y = 0 below 10.5 eV, the middle of the interval, and the ratio was 0.499.
     sf = _get_narrow_channel_solver(101)
     rate = sf.get_ionisation_ratecoeff(8, 1) * 1e8
+    # with no term of the active part, the rate and the integral are zero, and they are then equal
+    assert rate > 0.0
     arr_en_ev = np.linspace(1e-6, 1.0, 201)
     integral = float(np.trapezoid([sf.calculate_N_e(en_ev) for en_ev in arr_en_ev], arr_en_ev))
     assert math.isclose(integral, 2.0 * rate, rel_tol=1e-2)
@@ -173,25 +175,37 @@ def test_potential_one_rounding_step_below_a_grid_point(grid_point_ev: float) ->
     # below 31 eV and 0.873 below 100 eV. Both potentials are below the last grid interval, so the test does
     # not depend on the treatment of that interval.
     ionpot_ev = math.nextafter(grid_point_ev, 0.0)
+    calls_at_potential = []
 
     def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        calls_at_potential.append(bool((energies_ev == ionpot_ev).any()))
         return np.where(energies_ev > ionpot_ev, 1e-14, 0.0)
 
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=101, npts=101)
     assert grid_point_ev in sf.engrid
     sf.add_ionisation_channel(8, 1, 1e8, ionpot_ev, xs)
+    # The active part has a width of one rounding step, so its energies round to the potential or to the grid
+    # point. A function can be singular at its potential, so the solver does not call it there. With such a
+    # call, 8 of the 16 energies were equal to the potential.
+    assert calls_at_potential
+    assert not any(calls_at_potential)
     sf.override_n_e(1e6)
     sf.solve(deposition_ev_per_s_per_cm3=1e5)
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
 
 
 def test_direct_channel_at_emax_is_rejected() -> None:
-    # A direct ionisation needs an electron above its potential, so a channel at emax_ev cannot ionise. A
-    # potential in the interval below the last one has its term in the column of 100 eV. The potential is below
-    # the last grid interval, so the test does not depend on the treatment of that interval.
+    # A direct ionisation starts at the first grid point above its potential, so a channel at emax_ev cannot
+    # ionise. A potential of 99.5 eV is between the grid points of 99 eV and 100 eV, and its term is in the
+    # column of 100 eV. That potential is below the range from 100 eV to emax_ev, so the test does not depend
+    # on the treatment of that range.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=101, npts=101)
-    with pytest.raises(ValueError, match=r"ionpot_ev \(101.0 eV\) is at the top of the energy grid"):
+    with pytest.raises(ValueError, match=r"ionpot_ev \(101.0 eV\) is at the top of the energy grid.*cannot ionise"):
         sf.add_ionisation_channel(8, 1, 1e8, 101.0, np.where(sf.engrid_mid > 101.0, 1e-16, 0.0))
+    assert not sf.ionpopdict
+    # A false value that is not a bool got the message of the grid. The fault is the type of the flag.
+    with pytest.raises(TypeError, match="autoionisation must be True or False"):
+        sf.add_ionisation_channel(8, 1, 1e8, 101.0, np.full(101, 1e-18), autoionisation="")  # ty: ignore[invalid-argument-type]
     assert not sf.ionpopdict
 
     def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
@@ -204,3 +218,67 @@ def test_direct_channel_at_emax_is_rejected() -> None:
     sf.override_n_e(1e6)
     sf.solve(deposition_ev_per_s_per_cm3=1e5)
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
+
+
+@pytest.mark.parametrize("ionpot_ev", [35.4, 38.9])
+def test_n_e_at_a_small_energy_with_a_step_at_the_potential(ionpot_ev: float) -> None:
+    # Just above a step of the height sigma at the potential I, the integrand of the second integral of N(E)
+    # is 2 y sigma / (E' - I) from the lower limit 2E + I. Thus N(E) increases by 2 n y sigma ln(100) when E
+    # decreases by a factor of 100. With nodes of equal spacing, the first panel of that integral gave an N(E)
+    # proportional to 1 / E, and these increases were 2000 and 200000 times too large. The potential of
+    # 35.4 eV is below the middle of its grid interval, and 38.9 eV is above it. Before the y of the active
+    # part, N(E) had y = 0 below that middle, so the error was only at 38.9 eV.
+    def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        return np.where(energies_ev > ionpot_ev, 1e-16, 0.0)
+
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=3000, npts=300)
+    sf.add_ionisation_channel(8, 2, 1e8, ionpot_ev, xs)
+    sf.override_n_e(1e6)
+    sf.solve(deposition_ev_per_s_per_cm3=1e5)
+    first_column = int(np.flatnonzero(sf.engrid > ionpot_ev)[0])
+    assert (ionpot_ev < sf.engrid_mid[first_column - 1]) == (ionpot_ev == 35.4)
+    expected = 2.0 * 1e8 * float(sf.yvec[first_column]) * 1e-16 * math.log(100.0)
+    n_e = [sf.calculate_N_e(energy_ev) for energy_ev in (1e-7, 1e-5, 1e-3)]
+    # the trapezoid rule on the nodes with a constant ratio is 0.13 % too large (see SUBGRID_NODE_RATIO)
+    assert math.isclose(n_e[0] - n_e[1], expected, rel_tol=5e-3)
+    assert math.isclose(n_e[1] - n_e[2], expected, rel_tol=5e-3)
+
+
+def test_n_e_has_no_ionisation_that_the_matrix_does_not_have() -> None:
+    # The cross section is not zero only from 10.23 eV to 10.27 eV. The 16 energies of the active part have a
+    # spacing of 0.05 eV, and two of them are at 10.225 eV and 10.275 eV. Thus the first column has no cross
+    # section, and the rate is zero. N(E) reads the cross section at more energies. With y of the first
+    # column in the active part, the integral of N(E) from zero to 1 eV was 24.5 /cm3/s.
+    def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        return np.where((energies_ev > 10.23) & (energies_ev < 10.27), 1e-15, 0.0)
+
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=101, npts=101)
+    sf.add_ionisation_channel(8, 1, 1e8, 10.2, xs)
+    sf.override_n_e(1e6)
+    sf.solve(deposition_ev_per_s_per_cm3=1e5)
+    assert not sf._ionisation_channels[8, 1][0].xs_grid.any()
+    assert sf.get_ionisation_ratecoeff(8, 1) == 0.0
+    # the energy of 0.02 eV has nodes of the first integral in the range of the cross section
+    assert xs(np.linspace(10.22, 10.24, 65)).any()
+    assert [sf.calculate_N_e(energy_ev) for energy_ev in (0.005, 0.02, 0.5)] == [0.0, 0.0, 0.0]
+
+
+def test_constants_of_the_active_part_have_a_lower_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        return np.where(energies_ev > 10.2, 1e-16, 0.0)
+
+    # with no energy in the active part, the mean of the cross section was nan, and the matrix held nan
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=101, npts=101)
+    monkeypatch.setattr(pynonthermal.collion, "NPTS_THRESHOLD_INTERVAL", 0)
+    with pytest.raises(ValueError, match="NPTS_THRESHOLD_INTERVAL must be at least 1 but is 0"):
+        sf.add_ionisation_channel(8, 1, 1e8, 10.2, xs)
+    assert not sf.ionpopdict
+    monkeypatch.undo()
+
+    # With one grid interval on the sub-grid, the part of the second integral on the grid starts in the first
+    # column. It then reads the term of the active part as a cross section at engrid_mid. For the narrow
+    # cross section, N(0.1 eV) was 11 % too large.
+    sf = _get_narrow_channel_solver(101)
+    monkeypatch.setattr(pynonthermal.spencerfano, "NCELLS_SECOND_INTEGRAL_SUBGRID", 1)
+    with pytest.raises(ValueError, match="NCELLS_SECOND_INTEGRAL_SUBGRID must be at least 2 but is 1"):
+        sf.calculate_N_e(0.1)

@@ -288,8 +288,9 @@ def test_grid_error_of_the_default_grid() -> None:
     # inputs at the left end of each interval and the rule with them at the middle give the same limit to 2e-4.
     # With the loss function and the cross sections at the left end of each grid interval, the errors of this
     # grid were +1.24% (heating), -0.66% (ionisation), -2.16% (excitation), and -1.02% (rate coefficient).
-    # With them at the middle, the errors are +0.01%, -0.19%, +0.32%, and -0.26%. For 41 grids from 3600 to
-    # 4600 points, the largest errors are 0.17%, 0.30%, 0.32%, and 0.45%.
+    # With them at the middle, the errors were +0.01%, -0.19%, +0.32%, and -0.26%. With the term of the active
+    # part of each shell (see IonisationChannel.xs_grid), the errors are -0.04%, -0.10%, +0.29%, and -0.14%.
+    # For 41 grids from 3600 to 4600 points, the largest errors are 0.08%, 0.14%, 0.29%, and 0.19%.
     n_ion = 1.0e6
     with pynonthermal.SpencerFanoSolver() as sf:
         assert len(sf.engrid) == 4096
@@ -349,10 +350,10 @@ def test_inputs_are_at_the_middle_of_each_grid_interval() -> None:
     ],
 )
 def test_fractions_sum_to_one_at_the_start_of_an_ionisation(ionpot_ev: float, first_column: int) -> None:
-    # A direct ionisation starts at the first grid point above the potential, also where the middle of the
-    # interval that contains the potential is above it. The column of that grid point also has the integral
-    # of the cross section from the potential to the grid point, per deltaen. The matrix and the analysis use
-    # the same columns.
+    # A direct ionisation starts at the first grid point above the potential. It starts there also if the
+    # middle of the interval that contains the potential is above the potential. The column of that grid point
+    # also has the integral of the cross section from the potential to the grid point, per deltaen. The matrix
+    # and the analysis use the same columns.
     def xs(en_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         u = np.maximum(np.asarray(en_ev, dtype=np.float64) / ionpot_ev, 1.0)
         return 1e-16 * np.log(u) / u

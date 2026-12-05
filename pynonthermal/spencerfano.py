@@ -372,6 +372,11 @@ NPTS_SUBGRID_PER_J: int = 32
 # IonisationChannel.xs_grid). With 2 or more, the part on the grid starts above that column.
 NCELLS_SECOND_INTEGRAL_SUBGRID: int = 2
 
+# the ratio of E' - I between two nodes near the lower limit of that integral, where I is the ionisation
+# potential (see SpencerFanoSolver._calculate_N_e()). The value is the eighth root of 2. For an integrand
+# that is proportional to 1 / (E' - I), the trapezoid rule on these nodes is 0.13 % too large.
+SUBGRID_NODE_RATIO: float = math.exp(math.log(2.0) / 8.0)
+
 
 def solve_upper_triangular(
     a: npt.NDArray[np.float64],
@@ -1916,8 +1921,8 @@ class SpencerFanoSolver:
 
         epsilon_uppers = np.minimum((self.engrid + ionpot_ev) / 2, self.engrid)
         # The arctan of the upper limit comes from the difference of the energies, as atan_epsilon does. For a
-        # potential one rounding step below a grid point, the sum rounded to that grid point. The limit was then
-        # two times too large, and the energy fractions did not sum to one.
+        # potential one rounding step below a grid point, (engrid + ionpot_ev) / 2 rounded to that grid point.
+        # The limit was then two times too large, and the energy fractions did not sum to one.
         int_eps_uppers = np.arctan(np.minimum(0.5 * (self.engrid - ionpot_ev), self.engrid - ionpot_ev) / J)
 
         def atan_integral(epsilon: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
@@ -2139,8 +2144,8 @@ class SpencerFanoSolver:
             just above the ionisation potential: it calls a function there, and interpolates an array.
             An autoionisation channel uses only the values of the array, as add_excitation() does.
 
-            A direct ionisation starts at the first point of engrid above ionpot_ev. The column of that
-            point also gets the cross section of the active part, from ionpot_ev to that point. The
+            A direct ionisation starts at the first grid point above ionpot_ev. The column of that grid
+            point also gets the cross section of the active part, from ionpot_ev to that grid point. The
             solver calls a function at 16 energies in the active part, and it interpolates an array
             there. A value that is not finite, or that is below zero, gives an error at this call. A
             feature of the cross section that is narrower than the distance between two of the 16
@@ -2224,15 +2229,23 @@ class SpencerFanoSolver:
             # a Python float, because the matrix fill multiplies by it
             n_ion = float(n_ion)
 
-        # A direct ionisation needs an electron above ionpot_ev, so it is also inert at the top of the grid.
-        # An autoionisation channel keeps its value at its threshold, as an excitation does.
-        if ionpot_ev > self.engrid[-1] or (ionpot_ev == self.engrid[-1] and not autoionisation):
+        # the check below reads the flag, so its type check comes first. A value such as an empty string
+        # is false, and it then got the message of the grid.
+        autoionisation = _check_bool(autoionisation, "autoionisation")
+        if ionpot_ev > self.engrid[-1]:
             # the matrix fill would write nothing and the channel would be inert. The equivalent
             # excitation check is in _check_epsilon_trans().
-            position = "above" if ionpot_ev > self.engrid[-1] else "at"
             msg = (
-                f"ionpot_ev ({ionpot_ev} eV) is {position} the top of the energy grid"
+                f"ionpot_ev ({ionpot_ev} eV) is above the top of the energy grid"
                 f" ({self.engrid[-1]} eV), so no electron the solver represents can ionise this channel"
+            )
+            raise ValueError(msg)
+        # A direct ionisation starts at the first grid point above ionpot_ev, and the grid has no point above
+        # its top. An autoionisation channel keeps its value at its threshold, as an excitation does.
+        if ionpot_ev == self.engrid[-1] and not autoionisation:
+            msg = (
+                f"ionpot_ev ({ionpot_ev} eV) is at the top of the energy grid ({self.engrid[-1]} eV). A direct"
+                " ionisation starts at the first grid point above ionpot_ev, so this channel cannot ionise."
             )
             raise ValueError(msg)
 
@@ -3335,6 +3348,12 @@ class SpencerFanoSolver:
             product_lower = self.yvec[i] * xsvec[i]
             return float(product_lower + weight * (self.yvec[i + 1] * xsvec[i + 1] - product_lower))
 
+        # With a value below 2, the part of the second integral on the grid read the first column of a direct
+        # ionisation as the cross section at engrid_mid (see NCELLS_SECOND_INTEGRAL_SUBGRID).
+        if NCELLS_SECOND_INTEGRAL_SUBGRID < 2:
+            msg = f"NCELLS_SECOND_INTEGRAL_SUBGRID must be at least 2 but is {NCELLS_SECOND_INTEGRAL_SUBGRID}"
+            raise ValueError(msg)
+
         for Z, ion_stage in self._get_all_ions():
             N_e_ion = 0.0
             n_ion = self.ionpopdict.get((Z, ion_stage), 0.0)
@@ -3410,6 +3429,23 @@ class SpencerFanoSolver:
                     arr_e_p_low = np.linspace(
                         en_lower2, en_upper_low, num=self._npts_subgrid(en_upper_low - en_lower2, J), dtype=np.float64
                     )
+                    # The normalisation 1/atan((E' - I) / 2J) changes on the scale of E' - I, which is 2E at the
+                    # lower limit. Nodes with equal spacing do not resolve it at a small E. For a cross section
+                    # that is not zero just above the potential, the first panel then gave an N(E) that was
+                    # too large by orders of magnitude. Thus nodes with a constant ratio of E' - I replace the
+                    # nodes below the energy at which the two spacings are equal.
+                    width_lower = en_lower2 - ionpot_ev
+                    width_switch = min(
+                        float(arr_e_p_low[1] - arr_e_p_low[0]) / (SUBGRID_NODE_RATIO - 1.0), en_upper_low - ionpot_ev
+                    )
+                    # width_lower is zero if 2E is below the rounding of the potential
+                    if 0.0 < width_lower < width_switch:
+                        npts_ratio = math.ceil(math.log(width_switch / width_lower) / math.log(SUBGRID_NODE_RATIO)) + 1
+                        arr_e_p_ratio = ionpot_ev + np.geomspace(width_lower, width_switch, num=npts_ratio)
+                        # the two ends are exact, so that the integral keeps its limits
+                        arr_e_p_ratio[0] = en_lower2
+                        arr_e_p_ratio[-1] = min(float(arr_e_p_ratio[-1]), en_upper_low)
+                        arr_e_p_low = np.concatenate((arr_e_p_ratio, arr_e_p_low[arr_e_p_low > arr_e_p_ratio[-1]]))
                     N_e_ion += self._integrate_shell_secondaries(
                         arr_e_p=arr_e_p_low,
                         arr_y=self._get_y_of_direct_channel(channel, arr_e_p_low),
@@ -3445,15 +3481,18 @@ class SpencerFanoSolver:
     def _get_y_of_direct_channel(
         self, channel: IonisationChannel, arr_en_ev: npt.NDArray[np.float64]
     ) -> npt.NDArray[np.float64]:
-        # y of the primaries of a direct ionisation at energies between the grid points. The matrix gives the
-        # ionisations of the active part, from ionpot_ev to the first grid point above it, to the column of
-        # that grid point (see IonisationChannel.xs_grid). Thus N(E) uses y of that column in the active part.
-        # xs_grid is zero below the middle of the interval that contains ionpot_ev, so the weight of
-        # _get_y_weighted_by_xs() gave y = 0 there. N(E) then did not have a part of these ionisations.
+        # y of the primaries of a direct ionisation at energies between the grid points. The active part is from
+        # ionpot_ev to the first grid point above it. The matrix gives the ionisations of the active part to
+        # the column of that grid point (see IonisationChannel.xs_grid). Thus N(E) uses y of that column in the
+        # active part. xs_grid is zero below the middle of the interval that contains ionpot_ev, so the
+        # weight of _get_y_weighted_by_xs() gave y = 0 there. N(E) then did not have a part of these
+        # ionisations.
         arr_y = self._get_y_weighted_by_xs(channel.xs_grid, arr_en_ev)
         # the same column as in IonisationChannel.from_xs()
         first_column = int(np.count_nonzero(self.engrid <= channel.ionpot_ev))
-        if 0 < first_column < len(self.engrid):
+        # If the column has no cross section, the matrix has no ionisation of the active part. This occurs if
+        # the energies of from_xs() do not find a narrow feature. N(E) then also has no such ionisation.
+        if 0 < first_column < len(self.engrid) and channel.xs_grid[first_column] > 0.0:
             active = (arr_en_ev > channel.ionpot_ev) & (arr_en_ev < self.engrid[first_column])
             arr_y = np.where(active, self.yvec[first_column], arr_y)
         return arr_y
