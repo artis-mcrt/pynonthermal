@@ -11,7 +11,6 @@ import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
-from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -255,7 +254,7 @@ def _get_n_e_limit(energy_ev: float) -> float:
     return omegap_limit**2 * ME / (4 * math.pi * QE**2)
 
 
-def get_n_tot(ions: Sequence[tuple[int, int]], ionpopdict: Mapping[tuple[int, int], float]) -> float:
+def get_n_tot(ions: Iterable[tuple[int, int]], ionpopdict: Mapping[tuple[int, int], float]) -> float:
     """Get the total number density [cm^-3] of the nuclei of the ions, from ionpopdict."""
     n_tot = 0.0
     for Z, ion_stage in ions:

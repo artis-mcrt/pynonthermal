@@ -699,13 +699,14 @@ class SpencerFanoSolver:
         The matrix holds the terms of each population. Thus a write to the populations alone gave results
         that were not consistent. The reported density changed, but the matrix kept the old population.
 
-        An item assignment or a del on the view raises a TypeError. A dict method that writes, for example
-        update(), raises an AttributeError. To get a copy that you can change or pickle, call dict() on the
-        view. To change a population, make a new solver. You can also use the ionisation balance of
+        An item assignment, a del, or the operator |= on the view raises a TypeError. A dict method that
+        writes, for example update(), raises an AttributeError. The copy module and the pickle module also
+        raise a TypeError for the view. To get a dict that you can change or pickle, call the copy() method
+        of the view. To change a population, make a new solver. You can also use the ionisation balance of
         add_element().
         """
         # a new view at each call. copy.deepcopy() cannot copy a MappingProxyType, so the view in an attribute
-        # would stop copy.deepcopy() of all solvers.
+        # would stop copy.deepcopy() of the solver.
         return types.MappingProxyType(self._ionpopdict)
 
     @property
