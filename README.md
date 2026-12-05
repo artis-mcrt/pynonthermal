@@ -589,8 +589,7 @@ with pynonthermal.SpencerFanoSolver() as sf:
 - `Z` and `ion_stage`: the ion that the channel ionises, and `n_ion`: its number density in cm^-3, or
   `None` for an ion whose population the solver already holds.
 - `ionpot_ev`: the ionisation potential in eV, or the excitation energy of the autoionising level of an
-  autoionisation channel. It must lie between `emin_ev` and `emax_ev`, and that of a direct ionisation
-  must be below `emax_ev`. The cross section of a
+  autoionisation channel. It must lie between `emin_ev` and `emax_ev`. The cross section of a
   direct-ionisation channel must be zero at and below it. Any value in that range is allowed, so a
   channel need not be a subshell of the built-in table; a total ionisation cross section for the ion
   works too.
@@ -612,7 +611,8 @@ with pynonthermal.SpencerFanoSolver() as sf:
   transitions below `emin_ev`. The solver counts the energy of electrons that thermalise below this limit as heating.
 - `xs_vec`, and `transitionkey`: the key to pass to `get_excitation_ratecoeff()`.
 
-A direct ionisation starts at the first grid point above its potential. The grid interval that contains
+A direct ionisation starts at the first grid point above its potential. The grid has no such point for a
+potential at `emax_ev`, so the solver then gives a `ValueError`. The grid interval that contains
 the potential is active only above the potential, and its column also holds electrons that cannot ionise.
 Thus the solver gives the cross section of that active part to the column of the first grid point above
 the potential. It integrates the cross section from the potential to that grid point with 16 values.

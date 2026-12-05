@@ -364,6 +364,12 @@ NPTS_SUBGRID_MIN: int = 65
 NPTS_SUBGRID_MAX: int = 1025
 NPTS_SUBGRID_PER_J: int = 32
 
+# the ratio of E' - I between two nodes near the lower limit of equation 11's secondary-electron integral
+# (the one from 2E + I), where I is the ionisation potential (see SpencerFanoSolver._calculate_N_e()). The
+# value is the eighth root of 2. For an integrand that is proportional to 1 / (E' - I), the trapezoid rule
+# on these nodes is 0.13 % too large.
+SUBGRID_NODE_RATIO: float = math.exp(math.log(2.0) / 8.0)
+
 # how many whole bins of the grid above the lower limit of equation 11's secondary-electron integral (the
 # one from 2E + I) get the sub-grid treatment. The integrand is steepest at that limit and smooth a
 # few J above it.
@@ -371,11 +377,6 @@ NPTS_SUBGRID_PER_J: int = 32
 # engrid_mid. The first column of a direct ionisation also holds the term of its active part (see
 # IonisationChannel.xs_grid). With 2 or more, the part on the grid starts above that column.
 NCELLS_SECOND_INTEGRAL_SUBGRID: int = 2
-
-# the ratio of E' - I between two nodes near the lower limit of that integral, where I is the ionisation
-# potential (see SpencerFanoSolver._calculate_N_e()). The value is the eighth root of 2. For an integrand
-# that is proportional to 1 / (E' - I), the trapezoid rule on these nodes is 0.13 % too large.
-SUBGRID_NODE_RATIO: float = math.exp(math.log(2.0) / 8.0)
 
 
 def solve_upper_triangular(
