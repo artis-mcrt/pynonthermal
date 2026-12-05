@@ -47,7 +47,7 @@ dev = [
     "pytest-cov>=2.10.1",
     "pytest-xdist[psutil]>=3.6.1",
     "ruff>=0.16.7",
-    "ty>=0.0.107",
+    "ty>=1.0.0",
 ]
 
 [project.urls]
@@ -210,6 +210,9 @@ pynonthermal = ["py.typed", "data/**/*.txt", "data/**/*.zst"]
 [tool.setuptools_scm]
 version_file = "pynonthermal/_version.py"
 local_scheme = "no-local-version"
+
+[tool.uv]
+required-version = ">=0.13.12"
 
 [tool.vulture]
 exclude = [".*", "build/", ".eggs/", ".venv", "venv"]
