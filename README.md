@@ -611,9 +611,10 @@ with pynonthermal.SpencerFanoSolver() as sf:
 - `xs_vec`, and `transitionkey`: the key to pass to `get_excitation_ratecoeff()`.
 
 `sf.calculate_N_e()` integrates over a domain just above the ionisation potential that is narrower than
-one bin of the grid. A cross section given as a function is called there; an array can only be interpolated, so
-resolve that region with `npts` if it matters for your ion. `get_frac_heating()` does not call
-`calculate_N_e()`, so the heating fraction needs no value between the grid points. An
+one bin of the grid. A cross section given as a function is called there; an array can only be interpolated. The
+interpolation can give a step at the ionisation potential, and then a large error of N(E) near zero energy (see the
+docstring of `calculate_N_e()`). Give a function if N(E) there is important for your ion. `get_frac_heating()` does
+not call `calculate_N_e()`, so the heating fraction needs no value between the grid points. An
 [autoionisation channel](#excitation-autoionisation) uses only the values on the grid, as
 `add_excitation()` does.
 
