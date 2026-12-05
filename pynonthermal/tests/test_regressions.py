@@ -12,6 +12,7 @@ The comments cite these publications by their labels:
 """
 
 import contextlib
+import functools
 import itertools
 import json
 import math
@@ -711,7 +712,8 @@ def _reference_ionisation_fill(
         )
     prefactors[engrid < ionpot_ev] = 0.0
     epsilon_uppers = np.minimum((engrid + ionpot_ev) / 2, engrid)
-    atan_uppers = np.arctan((epsilon_uppers - ionpot_ev) / J)
+    # from the difference of the energies, as in SpencerFanoSolver._build_channel_fill()
+    atan_uppers = np.arctan(np.minimum(0.5 * (engrid - ionpot_ev), engrid - ionpot_ev) / J)
 
     def atan_integral(epsilon: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         # the integral from ionpot_ev to epsilon of atan[(x - ionpot_ev) / J]. Above the upper limit of
@@ -806,6 +808,23 @@ def test_ionisation_fill_matches_masked_reference() -> None:
             assert np.allclose(sf.sfmatrix, expected, rtol=1e-12, atol=atol), f"mismatch for {Z=} {ion_stage=}"
 
 
+@pytest.mark.parametrize("grid_point_ev", [31.0, 100.0])
+def test_ionisation_fill_matches_masked_reference_near_a_grid_point(grid_point_ev: float) -> None:
+    # A potential one rounding step below a grid point. With the arctan of the upper limit from
+    # (engrid + ionpot_ev) / 2, the reference had a term in the column of that grid point that was two times
+    # too large.
+    ionpot_ev = math.nextafter(grid_point_ev, 0.0)
+
+    def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        return np.where(energies_ev > ionpot_ev, 1e-14, 0.0)
+
+    with pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=101, npts=101) as sf:
+        sf.add_ionisation_channel(8, 1, 1e5, ionpot_ev, xs)
+        expected = _reference_ionisation_fill(sf, 1e5, sf._ionisation_channels[8, 1][0])
+        atol = 1e-12 * float(np.abs(expected).max())
+        assert np.allclose(sf.sfmatrix, expected, rtol=1e-12, atol=atol)
+
+
 def test_solve_upper_triangular_diag_add() -> None:
     # solve() passes the free-electron loss function as a separate diagonal vector instead of
     # copying the whole matrix to add it, so the diag_add path must reproduce the added-in-place
@@ -863,12 +882,14 @@ def test_custom_ionisation_channel_matches_the_builtin_path() -> None:
     ):
         sf_builtin.add_ionisation(Z, ion_stage, n_ion=n_ion)
         for shell in shells:
+            # a function, as the built-in path has. The first column above the potential also has the cross
+            # section between the potential and its grid point. The solver interpolates an array there.
             sf_custom.add_ionisation_channel(
                 Z,
                 ion_stage,
                 n_ion=n_ion,
                 ionpot_ev=float(shell["ionpot_ev"]),
-                xs_vec=pynonthermal.collion.get_arxs_array_shell(sf_custom.engrid_mid, shell),
+                xs_vec=functools.partial(pynonthermal.collion.get_arxs_array_shell, shell=shell),
             )
 
         assert sf_custom.sfmatrix.tobytes() == sf_builtin.sfmatrix.tobytes()
