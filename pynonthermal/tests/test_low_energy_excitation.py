@@ -48,7 +48,7 @@ def _get_solver() -> pynonthermal.SpencerFanoSolver:
 
 def test_level_data_includes_a_transition_below_emin() -> None:
     # A 100 eV electron can excite a 0.5 eV transition on a grid that starts at 1 eV. add_excitation()
-    # accepts the transition, and the level data left it out.
+    # accepts the transition, and the level data excluded it.
     sf_levels = _get_solver()
     sf_levels.set_temperature(TEMPERATURE)
     sf_levels.set_atomic_data(adata_polars=_level_table())
@@ -58,9 +58,9 @@ def test_level_data_includes_a_transition_below_emin() -> None:
     assert transitions[0, 1].epsilon_trans_ev == 0.5
     assert transitions[0, 1].xs_vec.all()
 
-    # the same transitions through add_excitation(). The LTE level populations and the cross sections come
-    # from the level table and not from sf_levels, so that the comparison also checks the values of the
-    # level path.
+    # the same transitions through add_excitation(). The level populations of local thermodynamic equilibrium
+    # (LTE) and the cross sections come from the level table and not from sf_levels. The comparison then also
+    # checks the values of the level path.
     table = _level_table()
     levels = table["levels"].item()
     weights = levels["g"].to_numpy() * np.exp(-levels["energy_ev"].to_numpy() / (K_B * TEMPERATURE))
@@ -103,7 +103,7 @@ def test_balanced_level_data_includes_a_transition_below_emin() -> None:
     assert int(transitions[0, 1].epsilon_trans_ev / sf_balanced.deltaen) == 5
     sf_balanced.solve(deposition_ev_per_s_per_cm3=deposition, balance_tol=1e-6)
     populations = {ion_stage: sf_balanced.ionpopdict[8, ion_stage] for ion_stage in (2, 3, 4)}
-    # the balance moves the populations away from the provisional ones, so the rescale of the bands runs
+    # the balance moves the populations away from the provisional ones, so solve() rescales the bands
     assert 0.1 < populations[3] / sum(populations.values()) < 0.9
 
     # the same plasma with the populations of the balance as fixed populations
@@ -130,22 +130,31 @@ def test_balanced_level_data_includes_a_transition_below_emin() -> None:
         assert math.isclose(ratecoeff, sf_fixed.get_excitation_ratecoeff(8, 2, transitionkey), rel_tol=1e-9)
 
 
-def test_verbose_output_counts_the_dropped_transitions(capsys: pytest.CaptureFixture[str]) -> None:
-    # The count of the transitions above emax_ev uses the comparison of the filter. For a Decimal column
+def test_verbose_output_counts_the_excluded_transitions(capsys: pytest.CaptureFixture[str]) -> None:
+    # The count of the transitions above emax_ev uses the expression of the filter. For a Decimal column
     # and an emax_ev of 100.3 eV, a comparison of the Series with the numpy float raised an error.
+    # The four counts of the output are different, so that the test finds a count in the wrong position:
+    # - 3 transitions are above emax_ev;
+    # - 1 transition has an energy of zero;
+    # - 4 transitions have an energy above zero and at or below emax_ev;
+    # - 2 of those 4 transitions have an A value of zero, and thus a cross section of zero. The solver stores 2.
     levels = pl.DataFrame(
-        {"levelindex": [0, 1, 2, 3, 4], "energy_ev": [0.0, 0.5, 4.0, 200.0, 0.5], "g": [1.0, 3.0, 5.0, 7.0, 3.0]}
+        {
+            "levelindex": [0, 1, 2, 3, 4, 5, 6, 7],
+            "energy_ev": [0.0, 0.5, 4.0, 200.0, 0.5, 300.0, 400.0, 6.0],
+            "g": [1.0, 3.0, 5.0, 7.0, 3.0, 1.0, 1.0, 3.0],
+        }
     )
     transitions = pl.DataFrame(
         {
-            "lower": [0, 0, 0, 1],
-            "upper": [1, 2, 3, 4],
-            "A": [1e6, 1e8, 1e8, 1e6],
-            "collstr": [-1.0, -1.0, -1.0, -1.0],
-            "forbidden": [0, 0, 0, 0],
-            "epsilon_trans_ev": [0.5, 4.0, 200.0, 0.0],
-            "lower_g": [1.0, 1.0, 1.0, 3.0],
-            "upper_g": [3.0, 5.0, 7.0, 3.0],
+            "lower": [0, 0, 1, 0, 0, 0, 0, 1],
+            "upper": [1, 2, 2, 7, 3, 5, 6, 4],
+            "A": [1e6, 1e8, 0.0, 0.0, 1e8, 1e8, 1e8, 1e6],
+            "collstr": [-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0],
+            "forbidden": [0, 0, 0, 0, 0, 0, 0, 0],
+            "epsilon_trans_ev": [0.5, 4.0, 3.5, 6.0, 200.0, 300.0, 400.0, 0.0],
+            "lower_g": [1.0, 1.0, 3.0, 1.0, 1.0, 1.0, 1.0, 3.0],
+            "upper_g": [3.0, 5.0, 5.0, 3.0, 7.0, 1.0, 1.0, 3.0],
         }
     ).with_columns(pl.col("epsilon_trans_ev").cast(pl.Decimal(10, 4)))
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=100.3, npts=100, verbose=True)
@@ -153,10 +162,41 @@ def test_verbose_output_counts_the_dropped_transitions(capsys: pytest.CaptureFix
     sf.set_atomic_data(adata_polars=_level_table(levels, transitions))
     sf.add_ion_excitation(8, 2, n_ion=N_ION)
     assert sf.excitationlists[8, 2].keys() == {(0, 1), (0, 2)}
+    output = capsys.readouterr().out
     assert (
-        "dropped 1 transition(s) above emax_ev=100.3 eV and 1 with an energy of zero or less for Z=8 ion_stage 2"
-        " (2 in the energy range)"
-    ) in capsys.readouterr().out
+        "excluded 3 transition(s) above emax_ev=100.3 eV and 1 with an energy of zero or less for Z=8 ion_stage 2"
+        " (4 with an energy above zero and at or below emax_ev)"
+    ) in output
+    # the count of the included transitions does not include the 2 transitions with a cross section of zero
+    assert "including Z=8 ion_stage 2 (O II) excitation with T 6000.0 K (ntransitions 2," in output
+
+
+@pytest.mark.parametrize("epsilon_trans_ev", [1e-170, 1e-160])
+def test_very_small_transition_energy_raises_a_named_error(epsilon_trans_ev: float) -> None:
+    # The oscillator strength of a permitted transition without a collision strength has the factor
+    # 1 / epsilon_trans_ev^2. An energy of 1e-170 eV gave a bare ZeroDivisionError, and 1e-160 eV gave a bare
+    # OverflowError. Before the level data kept the transitions below emin_ev, the filter excluded such a row.
+    levels = pl.DataFrame({"levelindex": [0, 1, 2], "energy_ev": [0.0, epsilon_trans_ev, 4.0], "g": [1.0, 3.0, 5.0]})
+    transitions = pl.DataFrame(
+        {
+            "lower": [0, 0],
+            "upper": [2, 1],
+            "A": [1e8, 1e8],
+            "collstr": [-1.0, -1.0],
+            "forbidden": [0, 0],
+            "epsilon_trans_ev": [4.0, epsilon_trans_ev],
+            "lower_g": [1.0, 1.0],
+            "upper_g": [5.0, 3.0],
+        }
+    )
+    sf = _get_solver()
+    sf.set_temperature(TEMPERATURE)
+    sf.set_atomic_data(adata_polars=_level_table(levels, transitions))
+    with pytest.raises(ValueError, match=r"epsilon_trans_ev of transition \(0, 1\) of Z=8 ion_stage 2 is .* eV"):
+        sf.add_ion_excitation(8, 2, n_ion=N_ION)
+    # the rejected call leaves the solver unchanged
+    assert (8, 2) not in sf.excitationlists
+    assert (8, 2) not in sf.ionpopdict
 
 
 def test_internal_level_data_includes_the_transitions_below_emin() -> None:
