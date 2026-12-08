@@ -227,7 +227,8 @@ Use the same ion to read its population and rate coefficients.
 <!-- test: continue -->
 ```python
 sf.get_ion_fractions(Z)  # {ion_stage: fraction of the element}
-sf.ionpopdict  # {(Z, ion_stage): number density [cm^-3]}
+sf.ionpopdict  # {(Z, ion_stage): number density [cm^-3]}, a read-only view
+sf.ionpopdict.copy()  # a dict that you can change or pickle
 sf.get_n_e()  # free (thermal) electron density [cm^-3]
 sf.get_n_e_nt()  # non-thermal electron density [cm^-3]
 sf.get_n_ion_tot()  # total nuclei [cm^-3]
@@ -254,7 +255,8 @@ the lower level population `levelnumberdensity` in cm^-3, the cross sections `xs
 `sf.engrid_mid`, and the transition energy `epsilon_trans_ev` in eV.
 
 The solution itself is `sf.yvec` over `sf.engrid_mid`, both read-only arrays: `sf.yvec[j]` is the solution
-at the middle of the grid interval that starts at `sf.engrid[j]`. With `verbose=True` the
+at the middle of the grid interval that starts at `sf.engrid[j]`. The grid interval of the last value starts at
+`emax_ev`. No electron has an energy above `emax_ev`, so `sf.yvec[-1]` is zero. With `verbose=True` the
 solver prints the per-ion and per-shell breakdown as it analyses the solution.
 
 For a plot of your own, three arrays on `sf.engrid_mid` give the share of the deposited energy per unit
@@ -268,7 +270,8 @@ sf.get_d_etaexcitation_by_d_en_vec()  # to excitation
 ```
 
 The sum of the ionisation array times `sf.deltaen` is `get_frac_ionisation_tot()`, and the same is
-true for excitation. `plot_channels()` draws each array times the energy.
+true for excitation. `plot_channels()` draws each array times the energy. The last value of each array is
+zero, as `sf.yvec[-1]` is. `plot_yspectrum()` and `plot_channels()` do not plot that value.
 
 ### 6. Plot the solution
 
@@ -396,6 +399,11 @@ solution. The partition functions `U_i` come from the LTE level populations of t
 built-in data covers He, O, and Fe. For other elements give them as `partfuncs={ion_stage: U, ...}`,
 or supply a level table in `adata_polars`. The bare nucleus (`ion_stage = Z + 1`) has a partition
 function of 1. `get_saha_factor()` gives one pair's ratio coefficient by itself.
+
+At a low temperature, a ratio coefficient is below the range of double precision, and
+`get_saha_factor()` gives 0.0. `get_saha_ion_fractions()` uses the logarithm of each coefficient, so
+it gives each fraction that is in the range. For example, with `partfuncs={1: 2.0}`, the coefficient
+of hydrogen at 150 K is about 5.75e-439. The ionised fraction at `n_elem=1.0e10` is then 7.58e-225.
 
 The [iron notebook](https://github.com/artis-mcrt/pynonthermal/blob/main/fe_ionbalance_sn1a.ipynb) is a worked example. It gives the ion fractions of iron in the core of a Type Ia supernova at 250 days. The 56Co decay gives the deposition rate. The notebook also compares the result with the Saha equation, and it shows the change from 150 to 400 days.
 
@@ -590,9 +598,11 @@ with pynonthermal.SpencerFanoSolver() as sf:
   `None` for an ion whose population the solver already holds.
 - `ionpot_ev`: the ionisation potential in eV, or the excitation energy of the autoionising level of an
   autoionisation channel. It must lie between `emin_ev` and `emax_ev`. The cross section of a
-  direct-ionisation channel must be zero at and below it. Any value in that range is allowed, so a
-  channel need not be a subshell of the built-in table; a total ionisation cross section for the ion
-  works too.
+  direct-ionisation channel must be zero at and below it. A channel need not be a subshell of the
+  built-in table; a total ionisation cross section for the ion works too. A direct ionisation must have
+  its potential below `sf.engrid[-2]`, the start of the last interval below `emax_ev`. If not, the solver
+  gives a `ValueError`, because the channel has no cross section in that interval, and no electron is
+  above `emax_ev`.
 - `xs_vec`: the cross section, non-negative and finite.
 - `channelkey`: any key that is unique within the ion, for the verbose output.
 - `n_ejected`, `level_energy_ev`, `auger_electron_energy_ev`, and `autoionisation`: the options of the
@@ -617,6 +627,12 @@ resolve that region with `npts` if it matters for your ion. `get_frac_heating()`
 `calculate_N_e()`, so the heating fraction needs no value between the grid points. An
 [autoionisation channel](#excitation-autoionisation) uses only the values on the grid, as
 `add_excitation()` does.
+
+The interval of the last column starts at `emax_ev`, and it has no electrons. Thus a transition of
+`add_excitation()` with `epsilon_trans_ev` above `sf.engrid_mid[-2]` has no effect, and the solver gives no
+error. Such a transition from the level data can have a key in `excitationlists`, with a rate coefficient
+of zero. For a primary energy at or above `sf.engrid_mid[-2]`, `sf.calculate_N_e()` uses the cross section
+of the grid at `sf.engrid_mid[-2]`, for a function and for an array.
 
 The solver keeps the Lorentzian secondary-electron distribution of [Kozma and Fransson (1992, ApJ, 390, 602–621, doi:10.1086/171311)](https://ui.adsabs.harvard.edu/abs/1992ApJ...390..602K/abstract) (their equation 4),
 whose width comes from `pynonthermal.collion.get_J()`. The matrix fill integrates that distribution
