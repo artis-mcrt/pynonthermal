@@ -4,7 +4,7 @@ permissions:
     contents: read
 on:
     # A push to the branch of a pull request also starts a pull_request event.
-    # Thus the push event applies only to main.
+    # As a result, the push event applies only to main.
     push:
         branches:
             - main
@@ -117,7 +117,7 @@ jobs:
                   name: coverage-report-python
 
             # For a pull_request event, github.sha is the merge commit.
-            # The merge commit has no associated pull request, thus this step does not apply.
+            # The merge commit has no associated pull request. As a result, this step does not apply.
             - name: Check for a pull request associated with this commit
               id: haspr
               if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main'
