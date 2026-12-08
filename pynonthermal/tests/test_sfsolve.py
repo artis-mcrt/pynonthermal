@@ -264,7 +264,7 @@ def test_iron() -> None:
         assert math.isclose(frac_sum, 1.0, abs_tol=1e-9)
         # relative tolerances, because an absolute tolerance of 0.05 accepted an excitation fraction of zero. A
         # run with maxnlevelslower=2 kept 291 of the 630 transitions and passed. The reference values are those
-        # of npts=32768. This grid of 1024 points gives 0.022526 and 0.176099 with the loss function and the
+        # of npts=32768. This grid of 1024 points gives 0.022525 and 0.176084 with the loss function and the
         # cross sections at the middle of each grid interval. With them at the left end of each interval, it
         # gave 0.022263 and 0.175606, which is 1.05% and 0.32% below the reference values.
         assert math.isclose(frac_excitation_tot, 0.022500, rel_tol=0.003)
