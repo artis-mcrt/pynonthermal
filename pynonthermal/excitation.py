@@ -81,7 +81,9 @@ def get_xs_excitation_vector(
     if epsilon_trans_ev > engrid[-1]:
         # no electron on the grid has enough energy to drive this transition. Without this check,
         # get_energyindex_gteq clamps to the last grid point and leaves a spurious cross section
-        # there, which for the E1 branch below comes out negative (g_bar < 0 for U < 0.585).
+        # there, which for the E1 branch below comes out negative (g_bar < 0 for U < 0.585). The solver
+        # gives engrid_mid as engrid, and it drops each transition above emax_ev before this call. The last
+        # column of the solver has no electrons, so a transition above engrid[-2] has no effect in the solver.
         return np.zeros(npts)
 
     startindex = pynonthermal.get_energyindex_gteq(en_ev=epsilon_trans_ev, engrid=engrid)
