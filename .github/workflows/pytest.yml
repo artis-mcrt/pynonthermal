@@ -14,6 +14,9 @@ on:
 
 jobs:
     lint:
+        # A push event runs the jobs for a branch of this repository.
+        # As a result, a pull_request event runs them only for a fork.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
         name: Format, lint, and type check
         runs-on: ubuntu-26.04-arm
         env:
@@ -57,6 +60,7 @@ jobs:
               uses: j178/prek-action@v3.1.2
 
     pytest:
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
         timeout-minutes: 120
         strategy:
             fail-fast: false
@@ -91,7 +95,8 @@ jobs:
               run: uv run -- python3 -m coverage report
 
             - name: Upload coverage artifact
-              if: matrix.python-version == '3.14' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+              # A pull_request event runs this job only for a fork, and a fork gets no artifact.
+              if: matrix.python-version == '3.14' && github.event_name != 'pull_request'
               uses: actions/upload-artifact@v7
               with:
                   name: coverage-report-python
@@ -99,8 +104,7 @@ jobs:
 
     upload-coverage-python:
         needs: pytest
-        if: ${{ !cancelled() && needs.pytest.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name
-            == github.repository) }}
+        if: ${{ !cancelled() && needs.pytest.result == 'success' && github.event_name != 'pull_request' }}
         runs-on: ubuntu-26.04-arm
         permissions:
             contents: read
