@@ -616,8 +616,7 @@ with pynonthermal.SpencerFanoSolver() as sf:
   transitions below `emin_ev`. The solver counts the energy of electrons that thermalise below this limit as heating.
 - `xs_vec`, and `transitionkey`: the key to pass to `get_excitation_ratecoeff()`.
 
-A direct ionisation starts at the first grid point above its potential. The grid has no such point for a
-potential at `emax_ev`, so the solver then gives a `ValueError`. The grid interval that contains
+A direct ionisation starts at the first grid point above its potential. The grid interval that contains
 the potential is active only above the potential, and its column also holds electrons that cannot ionise.
 Thus the solver gives the cross section of that active part to the column of the first grid point above
 the potential. It integrates the cross section from the potential to that grid point with 16 values.

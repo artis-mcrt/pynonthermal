@@ -194,19 +194,11 @@ def test_potential_one_rounding_step_below_a_grid_point(grid_point_ev: float) ->
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
 
 
-def test_direct_channel_at_emax_is_rejected() -> None:
-    # A direct ionisation starts at the first grid point above its potential, so a channel at emax_ev cannot
-    # ionise. A potential of 99.5 eV is between the grid points of 99 eV and 100 eV, and its term is in the
-    # column of 100 eV. That potential is below the range from 100 eV to emax_ev, so the test does not depend
-    # on the treatment of that range.
+def test_active_part_in_the_last_interval_below_emax() -> None:
+    # A potential of 99.5 eV is between the grid points of 99 eV and 100 eV, and its term is in the column of
+    # 100 eV. That column is the last column with electrons. The solver rejects a direct ionisation with its
+    # potential from 100 eV to emax_ev (see test_upper_energy_limit.py).
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=101, npts=101)
-    with pytest.raises(ValueError, match=r"ionpot_ev \(101.0 eV\) is at the top of the energy grid.*cannot ionise"):
-        sf.add_ionisation_channel(8, 1, 1e8, 101.0, np.where(sf.engrid_mid > 101.0, 1e-16, 0.0))
-    assert not sf.ionpopdict
-    # A false value that is not a bool got the message of the grid. The fault is the type of the flag.
-    with pytest.raises(TypeError, match="autoionisation must be True or False"):
-        sf.add_ionisation_channel(8, 1, 1e8, 101.0, np.full(101, 1e-18), autoionisation="")  # ty: ignore[invalid-argument-type]
-    assert not sf.ionpopdict
 
     def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         return np.where(energies_ev > 99.5, 1e-16, 0.0)
@@ -218,6 +210,29 @@ def test_direct_channel_at_emax_is_rejected() -> None:
     sf.override_n_e(1e6)
     sf.solve(deposition_ev_per_s_per_cm3=1e5)
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
+
+
+@pytest.mark.parametrize("ionpot_ev", [100.1, 100.5])
+def test_n_e_does_not_count_the_active_part_two_times_below_emax(ionpot_ev: float) -> None:
+    # The grid has points at 100, 101, and 102 eV. The first column of the channel is that of 101 eV, which is
+    # also the last column with electrons. Its xs_grid has the term of the active part. Above 101.5 eV, the
+    # middle of that interval, N(E) reads the cross section of the grid. With xs_grid there, N(E) had a part
+    # of the active part two times, and the ratios below were 1.237 and 1.167. A primary has 1.9 eV or less
+    # above the potential, so each ionisation puts both electrons below E_0 = 2 eV.
+    def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        return np.where(energies_ev > ionpot_ev, 1e-16, 0.0)
+
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=2, emax_ev=102, npts=101)
+    sf.add_ionisation_channel(8, 1, 1e8, ionpot_ev, xs)
+    sf.override_n_e(1e6)
+    sf.solve(deposition_ev_per_s_per_cm3=1e5)
+    assert np.flatnonzero(sf._ionisation_channels[8, 1][0].xs_grid).tolist() == [99, 100]
+    rate = sf.get_ionisation_ratecoeff(8, 1) * 1e8
+    assert rate > 0.0
+    # N(E) increases as ln(1/E) at a small energy, so the energies below 0.01 eV have a constant ratio
+    arr_en_ev = np.concatenate((np.geomspace(1e-6, 1e-2, 200), np.linspace(1e-2, 2.0, 400)[1:]))
+    integral = float(np.trapezoid([sf.calculate_N_e(en_ev) for en_ev in arr_en_ev], arr_en_ev))
+    assert math.isclose(integral, 2.0 * rate, rel_tol=1e-2)
 
 
 @pytest.mark.parametrize("ionpot_ev", [35.4, 38.9])

@@ -2266,23 +2266,12 @@ class SpencerFanoSolver:
             # a Python float, because the matrix fill multiplies by it
             n_ion = float(n_ion)
 
-        # the check below reads the flag, so its type check comes first. A value such as an empty string
-        # is false, and it then got the message of the grid.
-        autoionisation = _check_bool(autoionisation, "autoionisation")
         if ionpot_ev > self.engrid[-1]:
             # the matrix fill would write nothing and the channel would be inert. The equivalent
             # excitation check is in _check_epsilon_trans().
             msg = (
                 f"ionpot_ev ({ionpot_ev} eV) is above the top of the energy grid"
                 f" ({self.engrid[-1]} eV), so no electron the solver represents can ionise this channel"
-            )
-            raise ValueError(msg)
-        # A direct ionisation starts at the first grid point above ionpot_ev, and the grid has no point above
-        # its top. An autoionisation channel keeps its value at its threshold, as an excitation does.
-        if ionpot_ev == self.engrid[-1] and not autoionisation:
-            msg = (
-                f"ionpot_ev ({ionpot_ev} eV) is at the top of the energy grid ({self.engrid[-1]} eV). A direct"
-                " ionisation starts at the first grid point above ionpot_ev, so this channel cannot ionise."
             )
             raise ValueError(msg)
 
@@ -3383,8 +3372,6 @@ class SpencerFanoSolver:
         deltaen = float(self.deltaen)
         # the last interval below e_max. The interval of the last column is above e_max, and yvec is zero there.
         lastindex = len(self.engrid) - 2
-        # the middle of that interval. From this energy to e_max, the matrix has one value of each cross section.
-        e_mid_last = float(self.engrid_mid[lastindex])
         # the energy loss of the channel of the next y_times_xs() call. Set it before each call.
         loss_ev = 0.0
 
@@ -3489,9 +3476,7 @@ class SpencerFanoSolver:
                     N_e_ion += self._integrate_shell_secondaries(
                         arr_e_p=arr_e_p,
                         arr_y=self._get_y_of_direct_channel(channel, arr_e_p),
-                        arr_xs=np.where(
-                            arr_e_p >= e_mid_last, channel.xs_grid[lastindex], channel.evaluate_xs(arr_e_p)
-                        ),
+                        arr_xs=self._get_xs_of_direct_channel(channel, arr_e_p),
                         e_s=arr_epsilon - ionpot_ev,
                         ionpot_ev=ionpot_ev,
                         J=J,
@@ -3539,9 +3524,7 @@ class SpencerFanoSolver:
                         arr_y=self._get_y_of_direct_channel(channel, arr_e_p_low),
                         # the cross section of the grid applies at and above the middle of the last interval
                         # below E_max, as in the first integral
-                        arr_xs=np.where(
-                            arr_e_p_low >= e_mid_last, channel.xs_grid[lastindex], channel.evaluate_xs(arr_e_p_low)
-                        ),
+                        arr_xs=self._get_xs_of_direct_channel(channel, arr_e_p_low),
                         e_s=energy_ev,
                         ionpot_ev=ionpot_ev,
                         J=J,
@@ -3589,6 +3572,28 @@ class SpencerFanoSolver:
             active = (arr_en_ev > channel.ionpot_ev) & (arr_en_ev < self.engrid[first_column])
             arr_y = np.where(active, self.yvec[first_column], arr_y)
         return arr_y
+
+    def _get_xs_of_direct_channel(
+        self, channel: IonisationChannel, arr_en_ev: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        # the cross section of a direct ionisation at energies between the grid points, for the sub-grid
+        # integrals of N(E). At and above the middle of the last interval below E_max, the cross section of
+        # the grid applies (see _calculate_N_e()).
+        # the last interval below E_max
+        lastindex = len(self.engrid) - 2
+        # the middle of that interval. From this energy to E_max, the matrix has one value of each cross section.
+        e_mid_last = float(self.engrid_mid[lastindex])
+        # the same column as in IonisationChannel.from_xs()
+        first_column = int(np.count_nonzero(self.engrid <= channel.ionpot_ev))
+        if first_column == lastindex:
+            # The column of the last interval below E_max is here the first column of the channel. It also
+            # holds the term of the active part (see IonisationChannel.xs_grid). N(E) has the ionisations of
+            # the active part from the energies of that part. Thus N(E) reads the function at the middle
+            # energy, which does not have that term. With xs_grid there, N(E) had a part of these
+            # ionisations two times. For a step at 100.1 eV on 101 points from 2 to 102 eV, the integral of
+            # N(E) was 24 % too large.
+            return channel.evaluate_xs(np.minimum(arr_en_ev, e_mid_last))
+        return np.where(arr_en_ev >= e_mid_last, channel.xs_grid[lastindex], channel.evaluate_xs(arr_en_ev))
 
     def _get_y_weighted_by_xs(
         self, xs_grid: npt.NDArray[np.float64], arr_en_ev: npt.NDArray[np.float64]
