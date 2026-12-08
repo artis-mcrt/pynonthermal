@@ -70,6 +70,9 @@ def get_saha_factor(temperature: float, ionpot_ev: float, partfunc_lower: float,
     The result is 2 (U_{i+1} / U_i) (2 pi m_e k_B T / h^2)^(3/2) exp(-chi_i / (k_B T)), where
     the factor 2 is the statistical weight of the free electron.
 
+    The result is 0.0 below the range of double precision and math.inf above it. A subnormal result,
+    below about 2.2e-308, has fewer significant digits than a normal double.
+
     temperature:
         the temperature in K
     ionpot_ev:
@@ -91,19 +94,50 @@ def get_saha_factor(temperature: float, ionpot_ev: float, partfunc_lower: float,
     ):
         msg = f"partition functions must be greater than zero and finite but are {partfunc_lower}, {partfunc_upper}"
         raise ValueError(msg)
-    # Python floats, because a numpy float16 argument overflows in the product below. math.pow()
-    # gives the same value as the ** operator, and its result type is float.
-    temperature, ionpot_ev = float(temperature), float(ionpot_ev)
-    partfunc_lower, partfunc_upper = float(partfunc_lower), float(partfunc_upper)
+    # Python floats, because NumPy calculates in the type of a float16 or float32 argument. Then the sum below
+    # loses precision, and a float16 ionpot_ev changes a temperature above 65504 K to inf.
+    #
+    # A positive value of another type can be 0.0 or inf as a float, for example Fraction(1, 10**400).
+    # math.log() of 0.0 raises an error that names no argument, so each float has the check again. float()
+    # raises an OverflowError for an int or a Fraction above the range, for example 10**400. Such a value
+    # is inf here.
+    floats: list[float] = []
+    for name, value in (
+        ("temperature", temperature),
+        ("ionpot_ev", ionpot_ev),
+        ("partfunc_lower", partfunc_lower),
+        ("partfunc_upper", partfunc_upper),
+    ):
+        try:
+            value_float = float(value)
+        except OverflowError:
+            value_float = math.inf
+        if not 0.0 < value_float < math.inf:
+            msg = f"{name} must be greater than zero and finite as a double precision number but is {value_float}"
+            raise ValueError(msg)
+        floats.append(value_float)
+    temperature, ionpot_ev, partfunc_lower, partfunc_upper = floats
 
-    return (
-        2.0
-        * partfunc_upper
-        / partfunc_lower
-        * SAHA_CONST
-        * math.pow(temperature, 1.5)
-        * math.exp(-ionpot_ev / K_B / temperature)
+    # The sum of the logarithms has one exponential. At a low temperature, the Boltzmann factor alone is below
+    # the range of double precision. The coefficient with the temperature factor can still be in the range. For
+    # hydrogen at 210 K, the product of the factors gave zero, and the coefficient is 3.297e-308. A coefficient
+    # below the range still gives zero.
+    #
+    # The two partition functions also have one logarithm each, because their ratio alone can be outside the
+    # range. The division by the temperature is first, because chi / k_B alone can be above the range.
+    ln_saha_factor = (
+        math.log(2.0)
+        + math.log(partfunc_upper)
+        - math.log(partfunc_lower)
+        + math.log(SAHA_CONST)
+        + 1.5 * math.log(temperature)
+        - ionpot_ev / temperature / K_B
     )
+    try:
+        return math.exp(ln_saha_factor)
+    except OverflowError:
+        # the coefficient is above the range of double precision, so it is infinite
+        return math.inf
 
 
 def get_ion_fractions(ratio_coeffs: Sequence[float], n_e: float) -> list[float]:
@@ -559,9 +593,12 @@ def get_saha_ion_fractions(
     if n_e is None:
         assert n_elem is not None
         if saha_factors[0] == 0.0:
-            # the Boltzmann factor of the lowest stage has underflowed, so every stage above it is
-            # empty at any free electron density, and the density of a neutral gas is zero. The root
-            # find has no bracket there, and it would raise instead of giving these fractions.
+            # the Saha ratio coefficient of the lowest stage is below the range of double precision, so
+            # it is 0.0. Then each stage above it has a fraction of 0.0 at any free electron density.
+            # The true fraction can be in the range, for example about 7.6e-225 for hydrogen at 150 K
+            # and n_elem = 1e10 cm^-3. If the chain starts at the neutral atom, the free electron
+            # density is zero, and the root find has no bracket. The root find then raises an error,
+            # so this return gives the fractions.
             return {ion_stage: 1.0 if index == 0 else 0.0 for index, ion_stage in enumerate(stages)}
         n_e = solve_charge_neutral_n_e_ratios(0.0, [(n_elem, stages[0], saha_factors)])
 
