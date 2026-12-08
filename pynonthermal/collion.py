@@ -532,6 +532,10 @@ class IonisationChannel:
         arr_enev is the energy grid of the solver (SpencerFanoSolver.engrid). The value xs_vec[j] is the cross
         section at arr_enev[j] plus half of the grid spacing (SpencerFanoSolver.engrid_mid[j]). The keywords are
         those of from_xs().
+
+        Between these energies, xs of the channel interpolates linearly. For a direct ionisation, the
+        interpolation starts with zero at ionpot_ev. Thus an array cannot give a step at ionpot_ev. Use from_xs()
+        with a function for such a cross section.
         """
         auger_electron_energy_ev = _resolve_auger_electron_energy_ev(auger_electron_energy_ev, extra_electron_energy_ev)
         name = f"The cross section of ionisation channel {key}"
@@ -841,13 +845,38 @@ def _check_zero_below_ionpot(
 class _GridXs:
     # calculate_N_e() evaluates the cross section between the points of the energy grid, just above
     # the ionisation potential, so a channel given as an array on that grid interpolates it there.
-    # The np.where keeps the function at zero below its own ionisation potential, where a straight
-    # interpolation from the last grid point below it would give a small positive value. An
-    # autoionisation channel keeps its value at the threshold (keep_threshold).
+    #
+    # A direct ionisation has a cross section of zero at its ionisation potential. Thus its interpolation
+    # starts at the potential, with the value zero, and increases linearly to the first energy of arr_enev
+    # above the potential. An array cannot give a step at the potential. Use a function for such a cross
+    # section.
+    #
+    # An autoionisation channel keeps its value at the threshold (keep_threshold). Its interpolation uses
+    # each energy of arr_enev, and the np.where gives zero below the threshold.
     arr_enev: npt.NDArray[np.float64]
     xs_grid: npt.NDArray[np.float64]
     ionpot_ev: float
     keep_threshold: bool = False
+    # the nodes of the interpolation below the last energy of arr_enev (see __post_init__())
+    nodes_enev: npt.NDArray[np.float64] = dataclasses.field(init=False, repr=False)
+    nodes_xs: npt.NDArray[np.float64] = dataclasses.field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        nodes_enev = self.arr_enev[:-1]
+        nodes_xs = self.xs_grid[:-1]
+        if not self.keep_threshold:
+            # An earlier version started the interpolation at the last energy of arr_enev below the potential.
+            # The function then had a step at the potential. For a potential above the middle of its grid
+            # interval, N(E) of calculate_N_e() was then too large below emin_ev. For Fe I as arrays on the
+            # default grid, N(1e-4 eV) was up to 39 times the value for the built-in cross sections.
+            above_ionpot = nodes_enev > self.ionpot_ev
+            nodes_enev = np.concatenate(([self.ionpot_ev], nodes_enev[above_ionpot]))
+            nodes_xs = np.concatenate(([0.0], nodes_xs[above_ionpot]))
+            # np.concatenate gives new arrays, and a write to them changes the function. Thus they are read-only.
+            nodes_enev.flags.writeable = False
+            nodes_xs.flags.writeable = False
+        object.__setattr__(self, "nodes_enev", nodes_enev)
+        object.__setattr__(self, "nodes_xs", nodes_xs)
 
     def __call__(self, en_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         above = en_ev >= self.ionpot_ev if self.keep_threshold else en_ev > self.ionpot_ev
@@ -861,7 +890,7 @@ class _GridXs:
         # The limit is the last energy of arr_enev, and the function does not calculate the top of the grid.
         # A top from the last two energies can be one rounding step below emax_ev. The function then
         # interpolated at emax_ev, where calculate_N_e() ends its integrals.
-        xs_below_last = np.interp(en_ev, self.arr_enev[:-1], self.xs_grid[:-1], left=0.0)
+        xs_below_last = np.interp(en_ev, self.nodes_enev, self.nodes_xs, left=0.0)
         xs_from_last = np.where(en_ev == self.arr_enev[-1], self.xs_grid[-1], 0.0)
         return np.where(above, np.where(en_ev < self.arr_enev[-1], xs_below_last, xs_from_last), 0.0)
 
