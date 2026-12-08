@@ -207,7 +207,7 @@ def test_cross_section_without_a_finite_value_raises_a_named_error(epsilon_trans
 
 def test_internal_level_data_includes_the_transitions_below_emin() -> None:
     # Fe II at 6000 K has 44 active transitions below 1 eV in the internal database, with the default level
-    # limits. Without them, the excitation fraction was 0.26615.
+    # limits. Without them, the excitation fraction is 0.26619.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=1000, npts=512)
     sf.set_temperature(TEMPERATURE)
     sf.add_ionisation(26, 2, 1e10)
@@ -216,6 +216,6 @@ def test_internal_level_data_includes_the_transitions_below_emin() -> None:
     sf.solve(deposition_ev_per_s_per_cm3=1e5)
     epsilons = [transition.epsilon_trans_ev for transition in sf.excitationlists[26, 2].values()]
     assert sum(epsilon < 1.0 for epsilon in epsilons) == 44
-    # the tolerance allows a small change of the source of the solver
+    # the tolerance allows a small change of the solver in a different pull request
     assert math.isclose(sf.get_frac_excitation_tot(), 0.2736, abs_tol=2e-4)
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
