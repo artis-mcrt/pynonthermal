@@ -3316,20 +3316,19 @@ class SpencerFanoSolver:
         (N_E_ZERO_ENERGY_EMIN_FRACTION) and 1e-11 times the ionisation potential of the channel
         (N_E_ZERO_ENERGY_IONPOT_FRACTION). For an energy below the lowest energy, these integrals are equal
         to their values at the lowest energy. The terms of the excitations and of the autoionisation
-        channels use the energy of the call. Thus such a term with an energy loss of exactly emax_ev is in
-        N(0), but not in the limit from positive energies.
+        channels use the energy of the call.
 
         N(0) is approximately equal to the limit from positive energies if each ionisation cross section
         increases linearly from zero at or above its ionisation potential. The built-in ionisation cross
         sections do this. A square root at the ionisation potential gives a finite limit, but N(0) can then
-        be too large (by 19 % in one test).
+        be too large.
 
         The integrand of an ionisation integral can have a step at the ionisation potential. A cross section
-        function with a step there gives it if the ionisation potential is at or above the middle energy of
-        its grid interval. An array gives it if the ionisation potential is above that middle energy, because
-        the method interpolates linearly between the energies of engrid_mid. N(E) then increases as ln(1/E)
-        at a small energy, and the limit is infinite. The quadrature also has an error in proportion to 1/E
-        there. For an array of a smooth cross section, N(0) was up to 4e4 times the value for a function.
+        function with a step there can give it. An array of a smooth cross section can also give it, because
+        the method interpolates the array linearly between the energies of engrid_mid. N(E) then increases
+        as E decreases, and the limit at zero energy is infinite. N(0) is then the value at the lowest energy,
+        and it is not a limit. For a cross section that increases from zero at the ionisation potential, give
+        a function and not an array.
 
         calculate_frac_heating() does not call this method. It adds an energy for the electrons that
         appear below emin_ev, and that energy is not the integral of E N(E) from zero to emin_ev. The
@@ -3387,8 +3386,7 @@ class SpencerFanoSolver:
         # up to 4e-3. The docstring of calculate_N_e() describes the error for other cross sections.
         #
         # The terms of the excitations and of the autoionisation channels have no such point, so they use
-        # the energy of the call. If these terms use the lowest energy, a term with an energy loss just below
-        # e_max is outside the grid.
+        # the energy of the call.
         energy_band_ev = energy_ev
         e_mid_min = float(self.engrid_mid[0])
         deltaen = float(self.deltaen)
