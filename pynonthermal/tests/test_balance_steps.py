@@ -141,7 +141,7 @@ def test_verbose_output_gives_each_reduced_step(capsys: pytest.CaptureFixture[st
 def test_balance_fills_the_matrix_again_after_a_large_population_decrease() -> None:
     # The balance adds the change of each population to the matrix. After the decrease of O II from
     # 5.7e7 to 6.9e-13 cm^-3, the residue of the sum was larger than the terms of O II. The heating
-    # fraction was 0.03132 and the energy sum was 0.76973.
+    # fraction was 0.123 and the energy sum was 0.861. These two values change with the rounding.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=300, npts=128)
     sf.set_temperature(6000)
     sf.add_element(Z=8, n_elem=1e8, recomb_ratecoeffs={2: 1e-12})
@@ -160,7 +160,7 @@ def test_balance_fills_the_matrix_again_after_a_large_population_decrease() -> N
     np.testing.assert_allclose(sf.sfmatrix, sf_fresh.sfmatrix, rtol=1e-9, atol=0.0)
     np.testing.assert_allclose(sf.yvec, sf_fresh.yvec, rtol=1e-9)
     assert math.isclose(sf.get_frac_heating(), sf_fresh.get_frac_heating(), rel_tol=1e-9)
-    # the heating fraction was 0.03132 with the residue in the matrix, and it is above 0.2 without it
+    # the heating fraction was 0.123 with the residue in the matrix, and it is above 0.2 without it
     assert sf.get_frac_heating() > 0.2
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
 
@@ -251,7 +251,7 @@ def test_balance_fills_the_matrix_once_for_two_elements(monkeypatch: pytest.Monk
 def test_balance_fills_the_matrix_after_an_interrupt_of_the_records(monkeypatch: pytest.MonkeyPatch) -> None:
     # For a large decrease, the balance sets the flag _sfmatrix_stale before it changes the records. An interrupt
     # of the record update thus leaves the flag set, and the restore fills the matrix from the records. With the
-    # flag after the records, later solves gave an energy sum of 0.97 with no error.
+    # flag after the records, later solves gave a wrong energy sum with no error.
     def get_solver() -> pynonthermal.SpencerFanoSolver:
         sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=300, npts=128)
         sf.set_temperature(6000)
@@ -407,7 +407,7 @@ def test_failed_solve_fills_the_matrix_if_a_fill_did_not_start(monkeypatch: pyte
 def test_balance_fills_the_matrix_after_a_decrease_in_small_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     # Each solve decreases O II by a factor of about 30, which is small against BALANCE_REBUILD_POPULATION_RATIO.
     # The sum of the populations of all the changes since the last fill starts the fills. A comparison of each
-    # population with only the population before it gives no fill and an energy sum of 0.958.
+    # population with only the population before it gives no fill and a wrong energy sum.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=300, npts=128)
     sf.set_temperature(6000)
     sf.add_element(Z=8, n_elem=1e8, recomb_ratecoeffs={2: 1e-12})
