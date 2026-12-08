@@ -16,6 +16,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import math
+import types
 import typing as t
 import warnings
 from collections.abc import Callable
@@ -492,7 +493,8 @@ class SpencerFanoSolver:
     _stage_matrices: dict[tuple[int, int], npt.NDArray[np.float64]]
     _lotz_a_cm2_ev2: float
     deposition_ev_per_s_per_cm3: float
-    ionpopdict: dict[tuple[int, int], float]
+    # the populations of the solver. The public ionpopdict is a read-only view of this dict.
+    _ionpopdict: dict[tuple[int, int], float]
     excitationlists: dict[tuple[int, int], dict[t.Any, ExcitationTransition]]
     verbose: bool
     heating_only_approximation: bool
@@ -611,7 +613,7 @@ class SpencerFanoSolver:
         # the unit matrix of each balanced stage, keyed by (Z, ion_stage) (see _get_stage_matrix())
         self._stage_matrices = {}
 
-        self.ionpopdict = {}  # key is (Z, ion_stage) value is number density
+        self._ionpopdict = {}  # key is (Z, ion_stage) value is number density
 
         # key is (Z, ion_stage) value is {transitionkey: ExcitationTransition}
         self.excitationlists = {}
@@ -689,6 +691,23 @@ class SpencerFanoSolver:
         self.sfmatrix = np.zeros((npts, npts))
         self._sfmatrix_stale = False
         self._sfmatrix_writes = 0
+
+    @property
+    def ionpopdict(self) -> types.MappingProxyType[tuple[int, int], float]:
+        """The number density [cm^-3] of each ion, keyed by (Z, ion_stage), as a read-only view.
+
+        The matrix holds the terms of each population. Thus a write to the populations alone gave results
+        that were not consistent. The reported density changed, but the matrix kept the old population.
+
+        An item assignment, a del, or the operator |= on the view raises a TypeError. A dict method that
+        writes, for example update(), raises an AttributeError. The copy module and the pickle module also
+        raise a TypeError for the view. To get a dict that you can change or pickle, call the copy() method
+        of the view. To change a population, make a new solver. You can also use the ionisation balance of
+        add_element().
+        """
+        # a new view at each call. copy.deepcopy() cannot copy a MappingProxyType, so the view in an attribute
+        # would stop copy.deepcopy() of the solver.
+        return types.MappingProxyType(self._ionpopdict)
 
     @property
     def lotz_a_cm2_ev2(self) -> float:
@@ -820,7 +839,7 @@ class SpencerFanoSolver:
     def _restore_record_marks(self, marks: _RecordMarks) -> None:
         # return the records to the sizes of _get_record_marks(). Each marks object has only one restore, so the
         # restore uses the copies of the marks and makes no new copy.
-        _truncate_dict(self.ionpopdict, marks.n_ionpopdict)
+        _truncate_dict(self._ionpopdict, marks.n_ionpopdict)
         _truncate_dict(self._ionisation_channels, len(marks.n_channels))
         for ion, n_channels in marks.n_channels.items():
             del self._ionisation_channels[ion][n_channels:]
@@ -999,7 +1018,7 @@ class SpencerFanoSolver:
             return
         # a Python float, because a numpy float32 would make the loss function and the free
         # electron density float32 too
-        self.ionpopdict[(Z, ion_stage)] = float(n_ion)
+        self._ionpopdict[(Z, ion_stage)] = float(n_ion)
         # the free electron density derived from the ion populations is no longer current
         self._n_e = None
 
@@ -2515,7 +2534,7 @@ class SpencerFanoSolver:
         weight_total = sum(weights)
         for (ion_stage, channels), weight in zip(channels_of_stage.items(), weights, strict=True):
             n_ion_guess = element.n_elem * weight / weight_total
-            self.ionpopdict[(Z, ion_stage)] = n_ion_guess
+            self._ionpopdict[(Z, ion_stage)] = n_ion_guess
             self._apply_ion_channels(Z, ion_stage, n_ion_guess, channels)
         self._n_e = None
 
@@ -2597,7 +2616,7 @@ class SpencerFanoSolver:
         Z = element.Z
         for ion_stage in element.ion_stages:
             n_new = populations[ion_stage]
-            self.ionpopdict[(Z, ion_stage)] = n_new
+            self._ionpopdict[(Z, ion_stage)] = n_new
             templates = element.excitation_templates.get(ion_stage, {})
             if templates:
                 self.excitationlists[(Z, ion_stage)] = {
@@ -3240,6 +3259,20 @@ class SpencerFanoSolver:
         calculate_frac_heating() does not call this method. It adds an energy for the electrons that
         appear below emin_ev, and that energy is not the integral of E N(E) from zero to emin_ev. The
         energy also has a part from the electrons that appear in the first grid interval above emin_ev.
+
+        For an excitation or an autoionisation, the method interpolates the product of y and the cross
+        section between the middle energies (engrid_mid). The cross section of the grid is zero at
+        each middle energy below the energy loss. Between the last of these energies and the next middle
+        energy, the method does not interpolate. It uses the product at the next middle energy, because
+        a cross section usually starts with a step at the energy loss. If a cross section increases from
+        zero at the energy loss, the term there is too large.
+
+        A custom cross section can start above the energy loss. The method then interpolates the product
+        from the zero at the last middle energy below the start. Thus the term is too large just below the
+        start, where the true term is zero. The term is too small just above a step at the start. If the
+        energy loss and the start are between the same two middle energies, the method gives the full
+        product below the start. That false term is larger, e.g. by a factor of 2 in the centre between the
+        two energies.
         """
         # both this method and calculate_frac_heating() read yvec, which exists only after solve()
         self._require_solved()
@@ -3268,24 +3301,43 @@ class SpencerFanoSolver:
         e_mid_min = float(self.engrid_mid[0])
         deltaen = float(self.deltaen)
         lastindex = len(self.engrid) - 2
+        # the energy loss of the channel of the next y_times_xs() call. Set it before each call.
+        loss_ev = 0.0
 
         def y_times_xs(en_ev: float, xsvec: npt.NDArray[np.float64]) -> float:
-            # y and a cross section at an energy of the grid range, both by linear interpolation
-            # between the middle energies of the grid intervals (engrid_mid), where the solver holds
-            # them, or zero outside the grid. Below the first middle energy, the values of the first
-            # interval apply. The interpolation is written out
-            # rather than left to np.interp because this runs once per transition per quadrature
-            # node, where the call overhead of np.interp costs more than the arithmetic; the grid
-            # is uniform, so the index and weight are exact.
+            # the product of y and a cross section at an energy of the grid range, or zero outside the
+            # grid. The solver holds y and the cross section at the middle energies of the grid
+            # intervals (engrid_mid). This function interpolates the product linearly between these
+            # energies. Below the first middle energy, the values of the first grid interval apply.
+            #
+            # The cross section is zero at each middle energy below the energy loss. That zero is not the
+            # value at the energy loss, because each built-in cross section of an excitation starts with a
+            # step. Above the last such energy, this function thus uses the product at the next middle
+            # energy. A linear interpolation from the zero gave a term that was too small just above the
+            # energy loss. If deltaen is much larger than emin_ev, most terms had this error at each E up
+            # to emin_ev. A zero at or above the energy loss is a value of a custom cross section, so the
+            # function interpolates from it.
+            #
+            # The product is the quantity of the matrix, as in _get_y_weighted_by_xs(). Below a
+            # threshold, y does not have the loss of that channel. At a low free electron density, y can
+            # thus be much larger than y above the threshold. An interpolation of y and of the cross
+            # section one by one multiplied that large y by the cross section above the threshold. The
+            # test in test_n_e_threshold.py shows this error. On its 102-point grid, N(0.1 eV) was 74
+            # times the correct value.
+            #
+            # This function does not call np.interp. It runs once for each transition at each call of
+            # calculate_N_e(), and there the call overhead of np.interp costs more than the arithmetic.
+            # The grid is uniform, so the index and the weight are exact.
             if not e_min <= en_ev <= e_max:
                 return 0.0
             pos = max((en_ev - e_mid_min) / deltaen, 0.0)
             i = min(int(pos), lastindex)
             weight = pos - i
-            return float(
-                (self.yvec[i] + weight * (self.yvec[i + 1] - self.yvec[i]))
-                * (xsvec[i] + weight * (xsvec[i + 1] - xsvec[i]))
-            )
+            if weight > 0.0 and xsvec[i] == 0.0 and self.engrid_mid[i] < loss_ev:
+                # the energy loss is in this interval, so use the product at the upper energy
+                weight = 1.0
+            product_lower = self.yvec[i] * xsvec[i]
+            return float(product_lower + weight * (self.yvec[i + 1] * xsvec[i + 1] - product_lower))
 
         for Z, ion_stage in self._get_all_ions():
             N_e_ion = 0.0
@@ -3293,12 +3345,15 @@ class SpencerFanoSolver:
 
             transitions = self.excitationlists.get((Z, ion_stage), {})
             for trans in transitions.values():
-                # Interpolate y and the cross section at energy_ev + epsilon_trans_ev, as the two
-                # ionisation integrals below also do, rather than snapping down to the grid point under
-                # it. Snapping lands below the transition energy whenever E has not yet carried the sum
-                # past it, and get_xs_excitation_vector makes the cross section exactly zero there, so
-                # the whole transition silently dropped out: on the helium benchmark at E = 0.25 eV that
-                # was 280 of 296 transitions and 43% of N_e.
+                loss_ev = trans.epsilon_trans_ev
+                # Interpolate the product of y and the cross section at energy_ev + epsilon_trans_ev (see
+                # y_times_xs()). The two ionisation integrals below also use values between the grid
+                # points. Do not snap down to the grid point under that energy.
+                #
+                # If the method snaps down, the grid point can be below the transition energy. There,
+                # get_xs_excitation_vector() gives a cross section of zero, and the transition has no term.
+                # An earlier version of the method snapped down. On the helium benchmark at E = 0.25 eV,
+                # 280 of 296 transitions then had no term, and these transitions gave 43 % of N_e.
                 # the level population is absolute, so this term is not scaled by n_ion below
                 N_e += trans.levelnumberdensity * y_times_xs(energy_ev + trans.epsilon_trans_ev, trans.xs_vec)
 
@@ -3306,6 +3361,7 @@ class SpencerFanoSolver:
                 ionpot_ev = channel.ionpot_ev
 
                 if channel.autoionisation:
+                    loss_ev = ionpot_ev
                     # the primary loses exactly ionpot_ev, so the channel enters like the excitation
                     # term above, with the ion population as the level population, and it has no
                     # secondary integrals. The cross section comes from the grid array, as for an
@@ -3563,7 +3619,7 @@ class SpencerFanoSolver:
         # method. On the default grid (E_0 = 0.1 eV, deltaen = 3.9 eV), that integral is about 3 % of the
         # third term. This value is for an O II plasma and for a plasma of Fe I to Fe IV. With E_0 = 1 eV
         # and deltaen = 0.05 eV, the integral is 95 % of the third term for the O II plasma.
-        # calculate_N_e() also interpolates y between the energies of engrid_mid. Thus the integral of
+        # calculate_N_e() also interpolates between the energies of engrid_mid. Thus the integral of
         # calculate_N_e(E) times the energy of the three cases above agrees with the third term only approximately.
         #
         # it reads yvec, which exists only after solve(), and it caches its result in _frac_heating
@@ -4204,8 +4260,8 @@ class SpencerFanoSolver:
         # excitation is drawn flat because add_excitation does allow a transition energy below E_0.
         # The heating curve stops at E_0 instead of continuing, because l(E) * y(E) needs y, which the
         # solver only has above E_0. The energy that thermalises below E_0 is in get_frac_heating()
-        # (the integral of E * N_e over [0, E_0], and the Auger electrons of a channel below
-        # E_0), but it has no per-energy curve to draw here.
+        # (from the terms of the matrix, see calculate_frac_heating(), and from the Auger electrons of
+        # a channel below E_0), but it has no per-energy curve to draw here.
         engrid_low = np.arange(0.0, E_0, E_0 / 20.0, dtype=float)
         npts_low = len(engrid_low)
         # the three arrays are at the middle of each grid interval
