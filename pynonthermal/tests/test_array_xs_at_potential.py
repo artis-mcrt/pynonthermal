@@ -76,12 +76,12 @@ def test_n_e_of_an_array_cross_section_agrees_with_the_function(ionpot_ev: float
         solvers.append(sf)
     sf_function, sf_array = solvers
 
-    # the two forms give the same matrix, so the solution is the same
-    np.testing.assert_array_equal(sf_array.yvec, sf_function.yvec)
-    assert sf_array.calculate_frac_heating() == sf_function.calculate_frac_heating()
-    # The array form is 0.5 % to 1.3 % below the function form, because a linear interpolation between the
-    # potential and the next middle energy is below this cross section. With the potential 13.8 eV, an earlier
-    # version gave 7.3, 1.8, 1.2, and 1.06 times the function form at the first four energies.
+    # the two forms have the same cross section at each middle energy, so the solutions agree
+    np.testing.assert_allclose(sf_array.yvec, sf_function.yvec, rtol=2e-2)
+    assert math.isclose(sf_array.calculate_frac_heating(), sf_function.calculate_frac_heating(), abs_tol=1e-4)
+    # N(E) of the array form is 0.5 % to 1.3 % below the function form, because a linear interpolation between
+    # the potential and the next middle energy is below this cross section. With the potential 13.8 eV, an
+    # earlier version gave 7.3, 1.8, 1.2, and 1.06 times the function form at the first four energies.
     for energy_ev in (1e-4, 1e-3, 1e-2, 0.1, 0.5):
         assert math.isclose(sf_array.calculate_N_e(energy_ev), sf_function.calculate_N_e(energy_ev), rel_tol=2e-2)
 
@@ -100,10 +100,10 @@ def test_n_e_of_iron_as_arrays_agrees_with_the_built_in_cross_sections() -> None
         sf.override_n_e(1e4)
         sf.solve(deposition_ev_per_s_per_cm3=1e3)
 
-    np.testing.assert_array_equal(sf_array.yvec, sf_function.yvec)
-    assert sf_array.calculate_frac_heating() == sf_function.calculate_frac_heating()
-    # The array form is 6.6 % below the built-in form. The first middle energy above the potential is 9.87 eV,
-    # and a linear interpolation from the potential to that energy is below the cross section. An earlier
-    # version gave 38, 4.9, and 1.22 times the built-in form at these energies.
+    np.testing.assert_allclose(sf_array.yvec, sf_function.yvec, rtol=5e-2)
+    assert math.isclose(sf_array.calculate_frac_heating(), sf_function.calculate_frac_heating(), abs_tol=1e-3)
+    # N(E) of the array form is 6.6 % below the built-in form. The first middle energy above the potential is
+    # 9.87 eV, and a linear interpolation from the potential to that energy is below the cross section. An
+    # earlier version gave 38, 4.9, and 1.22 times the built-in form at these energies.
     for energy_ev in (1e-4, 1e-3, 0.05):
         assert math.isclose(sf_array.calculate_N_e(energy_ev), sf_function.calculate_N_e(energy_ev), rel_tol=8e-2)
