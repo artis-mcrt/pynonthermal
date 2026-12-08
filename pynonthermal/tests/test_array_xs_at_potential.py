@@ -79,7 +79,7 @@ def test_n_e_of_an_array_cross_section_agrees_with_the_function(ionpot_ev: float
     # the two forms have the same cross section at each middle energy, so the solutions agree
     np.testing.assert_allclose(sf_array.yvec, sf_function.yvec, rtol=2e-2)
     assert math.isclose(sf_array.calculate_frac_heating(), sf_function.calculate_frac_heating(), abs_tol=1e-4)
-    # N(E) of the array form is 0.5 % to 1.3 % below the function form, because a linear interpolation between
+    # N(E) of the array form is up to 1.3 % below the function form, because a linear interpolation between
     # the potential and the next middle energy is below this cross section. With the potential 13.8 eV, an
     # earlier version gave 7.3, 1.8, 1.2, and 1.06 times the function form at the first four energies.
     for energy_ev in (1e-4, 1e-3, 1e-2, 0.1, 0.5):
