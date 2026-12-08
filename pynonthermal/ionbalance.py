@@ -165,9 +165,7 @@ def get_ion_fractions(ratio_coeffs: Sequence[float], n_e: float) -> list[float]:
     n_e:
         the free electron density in cm^-3
     """
-    if _is_bool(n_e) or not 0.0 < n_e < math.inf:
-        msg = f"n_e must be greater than zero and finite but is {n_e}"
-        raise ValueError(msg)
+    ln_n_e = _get_ln_density(n_e, "n_e")
     # a list, because the check and the sum below both read the coefficients. A second pass over an
     # iterator finds nothing, and then the result had one stage.
     ratio_coeffs = list(ratio_coeffs)
@@ -175,7 +173,7 @@ def get_ion_fractions(ratio_coeffs: Sequence[float], n_e: float) -> list[float]:
 
     # a ratio coefficient is the only term of its cut (see get_ion_fractions_cuts())
     return _get_ion_fractions_ln_terms(
-        [[(j, math.log(c))] if c > 0.0 else [] for j, c in enumerate(ratio_coeffs)], math.log(n_e)
+        [[(j, math.log(c))] if c > 0.0 else [] for j, c in enumerate(ratio_coeffs)], ln_n_e
     )
 
 
@@ -203,11 +201,9 @@ def get_ion_fractions_cuts(cut_coeffs: Sequence[Sequence[float]], n_e: float) ->
     n_e:
         the free electron density in cm^-3
     """
-    if _is_bool(n_e) or not 0.0 < n_e < math.inf:
-        msg = f"n_e must be greater than zero and finite but is {n_e}"
-        raise ValueError(msg)
+    ln_n_e = _get_ln_density(n_e, "n_e")
 
-    return _get_ion_fractions_ln_terms(_get_ln_cut_terms(cut_coeffs), math.log(n_e))
+    return _get_ion_fractions_ln_terms(_get_ln_cut_terms(cut_coeffs), ln_n_e)
 
 
 def _get_ln_cut_terms(cut_coeffs: Sequence[Sequence[float]]) -> list[list[tuple[int, float]]]:
@@ -535,8 +531,8 @@ def _solve_charge_neutral_ln_n_e(ln_n_elem: float, lowest_charge: int, ln_ratio_
 
 
 def _get_ln_density(density: float, name: str) -> float:
-    # the logarithm of the number density n_elem or n_e of get_saha_ion_fractions(). The first check is the
-    # check of n_e in get_ion_fractions(). Its chained comparison also rejects nan.
+    # the logarithm of a number density, n_e or n_elem, after its checks. name is the name of the argument
+    # in the error. The chained comparison also rejects nan.
     if _is_bool(density) or not 0.0 < density < math.inf:
         msg = f"{name} must be greater than zero and finite but is {density}"
         raise ValueError(msg)
@@ -560,8 +556,16 @@ def _get_lte_boltzmann_weights(
     # levels. Their sum is the LTE partition function. Each weight must be finite and at least zero,
     # and the sum must be greater than zero. Else the population fraction of a level is nan or
     # negative. Level energies on an absolute scale, a nan energy, or a negative g give such weights.
+    #
+    # Polars multiplies by 1 / T, which is inf below about 5.6e-309 K. The exponent of a level with an energy
+    # of zero is then 0 * inf = nan. The weight of such a level is g at each temperature, so it does not use
+    # the exponent.
     weights = (
-        levels.select(pl.col("g") * (-pl.col("energy_ev") / K_B / temperature).exp())
+        levels.select(
+            pl.when(pl.col("energy_ev") == 0.0)
+            .then(pl.col("g"))
+            .otherwise(pl.col("g") * (-pl.col("energy_ev") / K_B / temperature).exp())
+        )
         .to_series()
         .to_numpy()
         .astype(np.float64)
@@ -661,7 +665,11 @@ def get_saha_ion_fractions(
                     f" {partfunc_given!r}"
                 )
                 raise ValueError(msg)
-            partfunc = float(partfunc_given)
+            try:
+                partfunc = float(partfunc_given)
+            except OverflowError:
+                # an int or a Fraction above the range of a float. The check below raises the error for inf.
+                partfunc = math.inf
         elif ion_stage == Z + 1:
             # a bare nucleus has one state
             partfunc = 1.0
@@ -710,7 +718,7 @@ def get_saha_ion_fractions(
             return {ion_stage: 1.0 if index == 0 else 0.0 for index, ion_stage in enumerate(stages)}
         ln_n_e = _solve_charge_neutral_ln_n_e(ln_n_elem, stages[0] - 1, ln_saha_factors)
     else:
-        # this function does not call get_ion_fractions(), so the check of n_e is here
+        # this function does not call get_ion_fractions(), which has the same check of n_e
         ln_n_e = _get_ln_density(n_e, "n_e")
 
     # a ratio coefficient is the only term of its cut, and a coefficient of zero gives no term

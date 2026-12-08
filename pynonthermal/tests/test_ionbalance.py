@@ -371,7 +371,7 @@ def test_saha_ion_fractions_validation() -> None:
             get_fractions(56, [1, 2], 6000.0, n_e=1e8, partfuncs=partfuncs_bad)  # ty: ignore[invalid-argument-type]
     with pytest.raises(ValueError, match="temperature must be greater than zero"):
         get_fractions(8, [1, 2], 0.0, n_e=1e8)
-    # the check of n_elem runs before the root find, which takes the logarithm of n_elem
+    # the check of n_elem runs first. It gives the logarithm of n_elem to the root find.
     # a bool is an int in Python, so True was a density of 1 cm^-3
     for bad in (0.0, -1.0, math.nan, math.inf, True):
         with pytest.raises(ValueError, match="n_elem must be greater than zero"):
