@@ -21,7 +21,21 @@ README_BLOCK = re.compile(r"<!-- test(?P<continue>: continue)? -->\n```python\n(
 
 NOTEBOOK_RESULT_LABELS = {
     "quickstart.ipynb": ("heating:", "ionisation:", "excitation:", "sum:"),
-    "fe_ionbalance_sn1a.ipynb": ("iron number density:", "cobalt number density:", "deposition rate density:"),
+    # The notebook calculates the values of the first three labels before it uses the solver. The other
+    # labels are results of the ionisation balance. They are the free electron density, and the ion fraction
+    # and the ionisation rate coefficient of two stages. The energy sum is one to rounding also with an error
+    # in these results. Thus the test compares these lines and not the energy sum.
+    #
+    # Each line of the other stages has a value that is near a rounding limit of the last digit that the
+    # notebook shows. In units of that digit, the saved values of these lines are farther from such a limit.
+    "fe_ionbalance_sn1a.ipynb": (
+        "iron number density:",
+        "cobalt number density:",
+        "deposition rate density:",
+        "free electron density:",
+        "  Fe III ",
+        "  Fe IV ",
+    ),
 }
 
 
@@ -85,5 +99,5 @@ def test_notebook(notebook: str, capsys: pytest.CaptureFixture[str]) -> None:
     ).splitlines()
     for label in NOTEBOOK_RESULT_LABELS[notebook]:
         saved = [line for line in saved_lines if line.startswith(label)]
-        assert len(saved) == 1, f"{notebook} must show one result for {label}"
+        assert len(saved) == 1, f"{notebook} must show one result for {label!r}"
         assert [line for line in calculated_lines if line.startswith(label)] == saved
