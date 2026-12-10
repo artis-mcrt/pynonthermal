@@ -70,7 +70,7 @@ def test_failed_solve_keeps_the_last_solution() -> None:
     yvec = sf.yvec.copy()
     matrix = sf.sfmatrix.copy()
     # the balance drives n_e above the limit of the loss function
-    with pytest.raises(ValueError, match="not valid"):
+    with pytest.raises(ValueError, match="the last trial step gave a free electron density at or above"):
         sf.solve(1e40)
     assert sf.get_frac_heating() == pytest.approx(frac_heating, rel=1e-12)
     assert sf.ionpopdict == pytest.approx(populations, rel=1e-12)
