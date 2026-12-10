@@ -950,6 +950,7 @@ class SpencerFanoSolver:
             when False) instead use the oscillator strength via the VR62 approximation.
             The solver excludes forbidden transitions when it cannot use their collision strengths.
             It also excludes transitions whose cross section is zero at every energy grid point.
+            add_ion_excitation() gives the energy limits of a transition.
             Excluded transitions have no key in excitationlists.
         maxnlevelslower, maxnlevelsupper:
             include only transitions whose lower level index is below maxnlevelslower and whose
@@ -1380,12 +1381,15 @@ class SpencerFanoSolver:
         follow the ion population that solve() finds. add_element() with excitation=True calls this
         method for every stage of the element that has level data.
 
-        Transitions whose energy lies outside the solver's energy grid are dropped: above emax_ev no
-        electron the solver represents can drive them, and below emin_ev KF92 take every
-        electron to have thermalised already, so their energy is accounted for as heating instead. Unlike
-        the equivalent case in add_ionisation(), this cannot be raised as an error, because real ions have
-        fine-structure transitions far below any usable emin_ev. Pass verbose=True to the solver to see how
-        many transitions were dropped.
+        The method excludes each transition with an energy above emax_ev, because no electron that the
+        solver represents can drive it. It also excludes each transition with an energy of zero or less,
+        for which add_excitation() raises a ValueError. Pass verbose=True to the solver to see the number
+        of excluded transitions.
+
+        A transition with an energy above zero and below emin_ev stays, as in add_excitation(). Only the
+        electrons above emin_ev drive it, because the solver represents no electron below emin_ev. Its
+        rate coefficient thus decreases when emin_ev increases. ARTIS excludes each transition with an
+        energy below its lower grid limit SF_EMIN (artis-mcrt/artis#459).
 
         n_ion:
             the ion number density in cm^-3, or None for an ion with a registered population
@@ -1414,8 +1418,9 @@ class SpencerFanoSolver:
         # store the transitions of one ion with a population that the balance does not move, and add
         # their bands to the matrix
         # this method checks every key before it records anything, so a duplicate key leaves the
-        # solver unchanged. The templates come from the level data, so their energies are on the
-        # grid and their population fractions are finite. No later check in the loop can raise.
+        # solver unchanged. The templates come from _build_ltepop_excitation_templates(). Each energy is
+        # above zero and at or below emax_ev, as _check_epsilon_trans() requires, and it can be below
+        # emin_ev. Each population fraction is finite. No later check in the loop can raise.
         self._check_excitation_keys(Z, ion_stage, [transitionkey for transitionkey, _ in templates])
         # register the population so that this ion counts towards n_e and n_ion_tot even when
         # add_ionisation() was never called for it. The caller builds the templates first, so a
@@ -1463,6 +1468,9 @@ class SpencerFanoSolver:
         therefore differ from the old behaviour in two ways. A second temperature raises a
         ValueError, because the solver has one temperature. An option that a later call does not
         give keeps the value of the earlier call, instead of the old default.
+
+        One call also differs from the old behaviour. The old method excluded each transition with an
+        energy below emin_ev, and this method keeps it (see add_ion_excitation()).
         """
         warnings.warn(
             "add_ion_ltepopexcitation() is deprecated. Call set_temperature(), set_atomic_data(), and"
@@ -1585,9 +1593,13 @@ class SpencerFanoSolver:
     def _build_ltepop_excitation_templates(
         self, Z: int, ion_stage: int, temperature: float
     ) -> list[tuple[t.Any, _ExcitationTemplate]]:
-        # the part of add_ion_excitation() that does not depend on the ion population: for each
-        # transition on the energy grid, the key (lower, upper), the LTE population fraction of the
-        # lower level, the cross section on the grid, and the transition energy
+        # the part of add_ion_excitation() that does not depend on the ion population. A transition gives a
+        # template if its energy is above zero and at or below emax_ev. Its cross section must also be above
+        # zero at one or more energies. The energy can be below emin_ev. Each template holds:
+        # - the key (lower, upper);
+        # - the LTE population fraction of the lower level;
+        # - the cross section on the grid;
+        # - the transition energy.
         use_collstrengths = self._use_collstrengths
         maxnlevelslower = self._maxnlevelslower
         maxnlevelsupper = self._maxnlevelsupper
@@ -1657,19 +1669,25 @@ class SpencerFanoSolver:
             transition_filter &= pl.col("upper") < maxnlevelsupper
         dftransitions_allenergies = dftransitions_allenergies.filter(transition_filter)
 
-        # the solver drops the transitions outside the grid (see the docstring). The verbose output gives their
-        # number, so that the user sees a grid that excludes most of the excitation channels of an ion
+        # The solver excludes each transition with an energy above emax_ev, and each transition with an energy
+        # of zero or less (see the docstring). A transition with an energy above zero and below emin_ev stays,
+        # as in add_excitation(): an electron that the solver represents can drive it. The verbose output gives
+        # the number of excluded transitions. The user then sees if a low emax_ev excludes transitions.
+        col_epsilon_trans_ev = pl.col("epsilon_trans_ev")
         dftransitions = dftransitions_allenergies.filter(
-            pl.col("epsilon_trans_ev").is_between(self.engrid[0], self.engrid[-1])
+            (col_epsilon_trans_ev > 0.0) & (col_epsilon_trans_ev <= self.engrid[-1])
         )
 
         if self.verbose and len(dftransitions) < len(dftransitions_allenergies):
-            arr_epsilon_trans_ev = dftransitions_allenergies["epsilon_trans_ev"]
-            n_below_grid = int((arr_epsilon_trans_ev < self.engrid[0]).sum())
+            # the count uses the expression of the filter, which compares in Float64. A comparison of the
+            # Series with a numpy float uses the dtype of the column. Then a Float32 column gave a wrong
+            # count, and a Decimal column raised an error. Polars puts a nan energy above emax_ev.
+            n_above_grid = dftransitions_allenergies.filter(col_epsilon_trans_ev > self.engrid[-1]).height
             print(
-                f"  dropped {n_below_grid} transition(s) below emin_ev={self.engrid[0]} eV and"
-                f" {len(dftransitions_allenergies) - len(dftransitions) - n_below_grid} above"
-                f" emax_ev={self.engrid[-1]} eV for Z={Z} ion_stage {ion_stage} ({len(dftransitions)} kept)"
+                f"  excluded {n_above_grid} transition(s) above emax_ev={self.engrid[-1]} eV and"
+                f" {len(dftransitions_allenergies) - len(dftransitions) - n_above_grid} with an energy of zero or"
+                f" less for Z={Z} ion_stage {ion_stage} ({len(dftransitions)} with an energy above zero and at or"
+                " below emax_ev)"
             )
 
         if dftransitions.is_empty():
@@ -1693,25 +1711,28 @@ class SpencerFanoSolver:
             )
             raise ValueError(msg)
 
-        if self.verbose:
-            print(
-                f"  including Z={Z} ion_stage"
-                f" {ion_stage} ({_ionstring(Z, ion_stage)}) excitation with T"
-                f" {temperature} K (ntransitions {len(dftransitions)},"
-                f" maxnlevelslower {maxnlevelslower}, maxnlevelsupper"
-                f" {maxnlevelsupper})"
-            )
-
         templates = []
         for transition in dftransitions.iter_rows(named=True):
             transitionkey = (transition["lower"], transition["upper"])
+            try:
+                xs_excitation_vec = pynonthermal.excitation.get_xs_excitation_vector(
+                    self.engrid_mid, transition, use_collstrengths=use_collstrengths
+                )
+            except (OverflowError, ZeroDivisionError) as exc:
+                # the cross section has the factor 1 / lower_g. For a permitted transition without a collision
+                # strength, the oscillator strength also has the factor 1 / epsilon_trans_ev^2. A lower_g of zero or
+                # a very small energy gave a bare ZeroDivisionError or OverflowError, which did not name the transition.
+                msg = (
+                    f"The cross section of transition {transitionkey} of Z={Z} ion_stage {ion_stage} has no finite"
+                    f" value for epsilon_trans_ev={transition['epsilon_trans_ev']} eV and"
+                    f" lower_g={transition['lower_g']}. The cause is a lower_g of zero or a very small energy."
+                )
+                raise ValueError(msg) from exc
             # get_xs_on_grid() checks the cross section (finite, non-negative, on the grid) and returns a
             # read-only copy, so custom atomic data fails here on both the fixed and the balanced path,
             # and the array that ExcitationTransition later holds cannot change
             xs_vec = get_xs_on_grid(
-                pynonthermal.excitation.get_xs_excitation_vector(
-                    self.engrid_mid, transition, use_collstrengths=use_collstrengths
-                ),
+                xs_excitation_vec,
                 self.engrid_mid,
                 f"The cross section of transition {transitionkey} of Z={Z} ion_stage {ion_stage}",
             )
@@ -1729,6 +1750,15 @@ class SpencerFanoSolver:
             )
 
         if self.verbose:
+            # the message comes after the loop, because the loop excludes each transition with a cross
+            # section of zero. Before the loop, the message also counted those transitions.
+            print(
+                f"  including Z={Z} ion_stage"
+                f" {ion_stage} ({_ionstring(Z, ion_stage)}) excitation with T"
+                f" {temperature} K (ntransitions {len(templates)},"
+                f" maxnlevelslower {maxnlevelslower}, maxnlevelsupper"
+                f" {maxnlevelsupper})"
+            )
             # a level above the ionisation limit can autoionise, but the solver counts each transition
             # to it as an excitation. The level energies and the potential of the table come from one
             # data set, so the comparison uses that potential. A table without it, or with a null
@@ -1761,8 +1791,9 @@ class SpencerFanoSolver:
         for _, template in templates:
             self._check_epsilon_trans(template.epsilon_trans_ev)
         if not templates:
-            # no transition of the level data lies on the grid. The fixed path then records no entry,
-            # and an empty entry gave a different message from get_excitation_ratecoeff().
+            # no transition of the level data gives a template (see _build_ltepop_excitation_templates()).
+            # The fixed path then records no entry, and an empty entry gave a different message from
+            # get_excitation_ratecoeff().
             return
         stored = element.excitation_templates.setdefault(ion_stage, {})
 
