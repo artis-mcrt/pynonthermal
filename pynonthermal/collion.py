@@ -389,6 +389,14 @@ def get_arxs_array_shell(
 # single direct ionisation has no such check.
 MULTIPLE_IONPOT_REL_TOL: float = 0.01
 
+# The number of energies for the integral of the cross section of a direct ionisation over the active part
+# (see IonisationChannel.from_xs()). The active part is the range from the potential to the first grid point
+# above it. The energies are the middles of equal sub-intervals of the active part. A feature that is
+# narrower than one sub-interval can be between two energies, and the integral then does not have it. Each
+# other grid interval has one energy, so the active part has at least 16 times the resolution of the grid. A
+# finer grid resolves a narrower feature. The value must be at least 1.
+NPTS_THRESHOLD_INTERVAL: int = 16
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class IonisationChannel:
@@ -413,9 +421,10 @@ class IonisationChannel:
     xs: CrossSectionFunc
     """The cross section sigma(E) [cm^2] at any array of energies [eV].
 
-    calculate_N_e() evaluates this between the grid points, just above the ionisation potential.
-    The domain of that integral is narrower than one bin of the grid. A function is therefore necessary
-    here, and an array on the grid is not enough. An autoionisation channel uses only xs_grid.
+    For a direct ionisation, from_xs() also evaluates this from ionpot_ev to the first grid point above
+    it (see xs_grid). calculate_N_e() evaluates it just above the ionisation potential, in a domain that
+    is narrower than one grid interval. A function is therefore necessary here, and an array on the grid
+    is not enough. An autoionisation channel uses only xs_grid.
     """
 
     xs_grid: npt.NDArray[np.float64]
@@ -423,8 +432,11 @@ class IonisationChannel:
 
     The value of column j is at the middle of its grid interval, SpencerFanoSolver.engrid_mid[j]. A direct
     ionisation has zero in each interval that starts at or below ionpot_ev, because the matrix fill starts
-    at the first grid point above ionpot_ev. An autoionisation channel has zero where the middle of the
-    interval is below ionpot_ev, as an excitation has.
+    at the first grid point above ionpot_ev. The column of that grid point also holds a term for the active
+    part, from ionpot_ev to the grid point. This term is the integral of the cross section over the active
+    part, divided by the grid spacing. Thus the array is not the input array of from_xs_grid(). An
+    autoionisation channel has zero where the middle of the interval is below ionpot_ev, as an excitation
+    has.
     """
 
     J_ev: float
@@ -488,19 +500,7 @@ class IonisationChannel:
 
     def evaluate_xs(self, energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         """Evaluate and check the cross section at each supplied energy."""
-        values = np.asarray(self.xs(energies_ev), dtype=np.float64)
-        name = f"The cross section of ionisation channel {self.key}"
-        if values.shape != energies_ev.shape:
-            msg = f"{name} must have shape {energies_ev.shape}, but has shape {values.shape}"
-            raise ValueError(msg)
-        invalid = ~np.isfinite(values) | (values < 0.0)
-        if invalid.any():
-            index = int(np.flatnonzero(invalid)[0])
-            msg = (
-                f"{name} must be finite and non-negative. Its value at {energies_ev[index]} eV is {values[index]} cm^2."
-            )
-            raise ValueError(msg)
-        return values
+        return _evaluate_xs(self.xs, energies_ev, f"The cross section of ionisation channel {self.key}")
 
     @property
     def extra_electron_energy_ev(self) -> float:
@@ -548,12 +548,23 @@ class IonisationChannel:
         if not autoionisation:
             _check_zero_below_ionpot(enev_mid_grid, xs_grid, float(ionpot_ev), name)
 
+        # The first interval starts at enev_grid[0], and its value applies from there to its middle, as the
+        # solver has it for the solution. Thus the function has that value at enev_grid[0] also. With zero
+        # below the first middle energy, a potential in the first half of the first interval lost a part of
+        # its cross section.
+        xs_enev = np.concatenate((enev_grid[:1], enev_mid_grid))
+        xs_values = np.concatenate((xs_grid[:1], xs_grid))
+        # np.concatenate gives new arrays that a caller can change. A change to them changed xs() between the
+        # grid points, and xs_grid stayed as checked. Thus these arrays are also read-only.
+        xs_enev.flags.writeable = False
+        xs_values.flags.writeable = False
+
         return cls.from_xs(
             arr_enev=enev_grid,
             Z=Z,
             ion_stage=ion_stage,
             ionpot_ev=ionpot_ev,
-            xs=_GridXs(enev_mid_grid, xs_grid, float(ionpot_ev), keep_threshold=bool(autoionisation)),
+            xs=_GridXs(xs_enev, xs_values, float(ionpot_ev), keep_threshold=bool(autoionisation)),
             key=key,
             n_ejected=n_ejected,
             level_energy_ev=level_energy_ev,
@@ -581,7 +592,9 @@ class IonisationChannel:
         """Make a channel, and check the cross section that xs gives for the energy grid arr_enev [eV].
 
         arr_enev is the energy grid of the solver (SpencerFanoSolver.engrid). The channel holds the cross
-        section at the middle of each grid interval, arr_enev[j] plus half of the grid spacing (see xs_grid).
+        section at the middle of each grid interval, arr_enev[j] plus half of the grid spacing. The first
+        column of a direct ionisation also holds a term for the range from ionpot_ev to its grid point (see
+        xs_grid).
 
         get_J() gives the width of the secondary-electron distribution from Z, ion_stage, and
         ionpot_ev, so the channel is always consistent with its ionisation potential.
@@ -677,6 +690,19 @@ class IonisationChannel:
         arr_enev_mid.flags.writeable = False
         xs_grid = get_xs_on_grid(xs, arr_enev_mid, name)
 
+        # The term of the active part below and calculate_N_e() evaluate the cross section between the grid
+        # points. A function that ignores its argument fails there. The probe runs before them, so that its
+        # message gives the cause.
+        probe_enev = np.linspace(float(arr_enev[0]), float(arr_enev[-1]), num=3 if len(arr_enev) != 3 else 4)
+        probe_xs = np.asarray(xs(probe_enev), dtype=np.float64)
+        if probe_xs.shape != probe_enev.shape:
+            msg = (
+                f"{name} must give one value for each energy that it receives, but it gave"
+                f" {probe_xs.shape} values for {len(probe_enev)} energies."
+                " The solver also evaluates it between the points of the energy grid."
+            )
+            raise ValueError(msg)
+
         # the array is a fresh copy, so the writes below are safe
         xs_grid.flags.writeable = True
         if autoionisation:
@@ -691,20 +717,35 @@ class IonisationChannel:
             # analysis integrates the whole array. So the interval that contains the potential, or that
             # starts at it, has no cross section, also where its middle is above the potential.
             xs_grid[arr_enev <= ionpot_ev] = 0.0
+            # The part of that interval above the potential is the active part. The column of the interval also
+            # holds the electrons below the potential, which cannot ionise, so a cross section in that column
+            # lets them ionise. The first column above the potential holds only electrons that can ionise. Thus
+            # that column also gets the integral of the cross section over the active part, divided by the grid
+            # spacing. With no such term, a cross section that is narrower than one interval above its
+            # potential had no ionisation.
+            #
+            # The column comes from the same comparison as the mask above. np.searchsorted compares in float64,
+            # and on a float32 grid it found a column that the mask set to zero.
+            first_column = int(np.count_nonzero(arr_enev <= ionpot_ev))
+            # with no energy, the mean below was nan, and the matrix then held nan
+            if NPTS_THRESHOLD_INTERVAL < 1:
+                msg = f"NPTS_THRESHOLD_INTERVAL must be at least 1 but is {NPTS_THRESHOLD_INTERVAL}"
+                raise ValueError(msg)
+            if 0 < first_column < len(arr_enev):
+                width_active = float(arr_enev[first_column]) - ionpot_ev
+                arr_enev_active = ionpot_ev + width_active * (np.arange(NPTS_THRESHOLD_INTERVAL) + 0.5) / (
+                    NPTS_THRESHOLD_INTERVAL
+                )
+                arr_enev_active.flags.writeable = False
+                # For a potential that is a small number of rounding steps below the grid point, the first
+                # energies round to ionpot_ev. The function then got a call at its potential, where it can be
+                # singular. The term of such an active part is below the rounding of the column, so it has no
+                # effect on the result.
+                if arr_enev_active[0] > ionpot_ev:
+                    # these energies are between the grid points, so the message of a bad value gives its energy
+                    xs_active = _evaluate_xs(xs, arr_enev_active, name)
+                    xs_grid[first_column] += float(xs_active.mean()) * width_active / float(arr_enev[1] - arr_enev[0])
         xs_grid.flags.writeable = False
-
-        # calculate_N_e() evaluates the cross section between the points of the energy grid, so a
-        # function that ignores its argument fails there. The probe finds that at the call site,
-        # where the message can name the channel.
-        probe_enev = np.linspace(float(arr_enev[0]), float(arr_enev[-1]), num=3 if len(arr_enev) != 3 else 4)
-        probe_xs = np.asarray(xs(probe_enev), dtype=np.float64)
-        if probe_xs.shape != probe_enev.shape:
-            msg = (
-                f"{name} must give one value for each energy that it receives, but it gave"
-                f" {probe_xs.shape} values for {len(probe_enev)} energies."
-                " The solver also evaluates it between the points of the energy grid."
-            )
-            raise ValueError(msg)
 
         # the warning comes after the last check, so that a rejected call gives only its error
         if auger_warning is not None:
@@ -721,6 +762,21 @@ class IonisationChannel:
             auger_electron_energy_ev=float(auger_ev),
             autoionisation=autoionisation,
         )
+
+
+def _evaluate_xs(xs: CrossSectionFunc, energies_ev: npt.NDArray[np.float64], name: str) -> npt.NDArray[np.float64]:
+    # the checked cross section of a function at energies that are not the energies of the grid. name
+    # identifies the cross section in an error message.
+    values = np.asarray(xs(energies_ev), dtype=np.float64)
+    if values.shape != energies_ev.shape:
+        msg = f"{name} must have shape {energies_ev.shape}, but has shape {values.shape}"
+        raise ValueError(msg)
+    invalid = ~np.isfinite(values) | (values < 0.0)
+    if invalid.any():
+        index = int(np.flatnonzero(invalid)[0])
+        msg = f"{name} must be finite and non-negative. Its value at {energies_ev[index]} eV is {values[index]} cm^2."
+        raise ValueError(msg)
+    return values
 
 
 def _resolve_auger_electron_energy_ev(
@@ -897,8 +953,9 @@ def get_ion_ionisation_channels(
     """Get the ionisation channels of every subshell of an ion in the fit table dfcollion.
 
     arr_enev:
-        the energy grid [eV] of the solver (SpencerFanoSolver.engrid). Each cross section is evaluated and
-        checked at the middle of each grid interval.
+        the energy grid [eV] of the solver (SpencerFanoSolver.engrid). from_xs() evaluates and checks each
+        cross section at the middle of each grid interval. It also evaluates it from the potential to the first
+        grid point above it.
     lotz_a_cm2_ev2:
         the constant A [cm^2 eV^2] of the Lotz formula for the shells without fit data
     use_km1993_auger:
