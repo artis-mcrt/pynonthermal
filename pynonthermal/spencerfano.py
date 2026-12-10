@@ -381,21 +381,7 @@ def solve_upper_triangular(
     diag_add lets a purely diagonal term (like the free-electron loss function) be applied
     without copying a into a second npts x npts matrix just to modify its diagonal.
     """
-    # scipy.linalg.solve_triangular rejected these by default (check_finite and the LAPACK
-    # singularity flag); without the checks, bad inputs would propagate nan/inf into the
-    # solution silently instead of raising
-    if not np.isfinite(a).all() or not np.isfinite(b).all():
-        msg = "matrix and right-hand side must be finite (no nan or inf entries)"
-        raise ValueError(msg)
-    if diag_add is not None and not np.isfinite(diag_add).all():
-        msg = "diagonal addition must be finite (no nan or inf entries)"
-        raise ValueError(msg)
-    diag = np.diagonal(a)
-    if diag_add is not None:
-        diag = diag + diag_add
-    if np.any(diag == 0.0):
-        msg = "matrix is singular: zero on the diagonal"
-        raise np.linalg.LinAlgError(msg)
+    diag = _check_triangular_inputs(a, b, diag_add)
     n = b.shape[0]
     x = np.zeros(n, dtype=np.float64)
     for i in range(n - 1, -1, -1):
@@ -405,6 +391,32 @@ def solve_upper_triangular(
         # coefficients with the already-solved higher-index part of x
         x[i] = (b[i] - a[i, i + 1 :] @ x[i + 1 :]) / diag[i]
     return x
+
+
+def _check_triangular_inputs(
+    a: npt.NDArray[np.float64] | None,
+    b: npt.NDArray[np.float64],
+    diag_add: npt.NDArray[np.float64] | None,
+) -> npt.NDArray[np.float64]:
+    # make the checks of solve_upper_triangular() and return the diagonal of a + diag(diag_add). A value of
+    # None for a is a matrix of zeros. The function then reads no matrix, so the heating-only solve needs
+    # only linear memory.
+    # scipy.linalg.solve_triangular rejected these by default (check_finite and the LAPACK
+    # singularity flag); without the checks, bad inputs would propagate nan/inf into the
+    # solution silently instead of raising
+    if (a is not None and not np.isfinite(a).all()) or not np.isfinite(b).all():
+        msg = "matrix and right-hand side must be finite (no nan or inf entries)"
+        raise ValueError(msg)
+    if diag_add is not None and not np.isfinite(diag_add).all():
+        msg = "diagonal addition must be finite (no nan or inf entries)"
+        raise ValueError(msg)
+    diag = np.zeros_like(b) if a is None else np.diagonal(a)
+    if diag_add is not None:
+        diag = diag + diag_add
+    if np.any(diag == 0.0):
+        msg = "matrix is singular: zero on the diagonal"
+        raise np.linalg.LinAlgError(msg)
+    return diag
 
 
 def _add_scaled_upper_triangle(
@@ -497,7 +509,7 @@ class SpencerFanoSolver:
     _ionpopdict: dict[tuple[int, int], float]
     excitationlists: dict[tuple[int, int], dict[t.Any, ExcitationTransition]]
     verbose: bool
-    heating_only_approximation: bool
+    _heating_only_approximation: bool
     _n_e: float | None
     _n_e_override: float | None
     # the override that solve() restores after the deprecated argument of one call, or _OMITTED
@@ -627,7 +639,8 @@ class SpencerFanoSolver:
         self.temperature = None
 
         self.verbose = _check_bool(verbose, "verbose")
-        self.heating_only_approximation = _check_bool(heating_only_approximation, "heating_only_approximation")
+        # read-only after this point, because the storage of sfmatrix depends on the value (see below)
+        self._heating_only_approximation = _check_bool(heating_only_approximation, "heating_only_approximation")
         # Python floats, because np.linspace calculates in the type of its limits. Float16 limits gave a grid with
         # repeated points, and the matrix needs a uniform grid.
         self.engrid = np.linspace(float(emin_ev), float(emax_ev), num=npts, endpoint=True, dtype=float)
@@ -693,7 +706,16 @@ class SpencerFanoSolver:
                 f" {source_emax:.2f} eV with E_init {self.E_init_ev:7.2f} [eV/s/cm3]"
             )
 
-        self.sfmatrix = np.zeros((npts, npts))
+        # In the heating-only approximation each matrix term is zero, and the equation is diagonal (see
+        # _solve_matrix()). The matrix is then a read-only view of one zero with the full shape, so the solver
+        # needs only linear memory. At 4096 points a matrix of zeros is 128 mebibytes.
+        # All entries of the view share the one zero. The zero is in an immutable buffer, so numpy refuses to
+        # make the view writeable. A write would otherwise change each entry.
+        self.sfmatrix = (
+            np.broadcast_to(np.frombuffer(bytes(8)), (npts, npts))
+            if self.heating_only_approximation
+            else np.zeros((npts, npts))
+        )
         self._sfmatrix_stale = False
         self._sfmatrix_writes = 0
 
@@ -718,6 +740,11 @@ class SpencerFanoSolver:
     def lotz_a_cm2_ev2(self) -> float:
         """The constant A [cm^2 eV^2] of the Lotz formula of the built-in channels without a fit."""
         return self._lotz_a_cm2_ev2
+
+    @property
+    def heating_only_approximation(self) -> bool:
+        """True if the solver leaves the excitation and ionisation loss terms out of the matrix."""
+        return self._heating_only_approximation
 
     def __enter__(self) -> t.Self:
         """Enter the context manager."""
@@ -869,7 +896,14 @@ class SpencerFanoSolver:
         # transitions. A fill that stopped part-way leaves the matrix and the records out of step. A later update
         # adds only the change of each population, so it cannot correct that.
         npts = len(self.engrid)
-        self.sfmatrix = np.zeros((npts, npts))
+        # in the heating-only approximation no fill writes to the matrix, so it is again a view of one zero (see
+        # __init__). The assignment also replaces a matrix that the caller assigned. The loop of the balanced
+        # elements below still sets their records.
+        self.sfmatrix = (
+            np.broadcast_to(np.frombuffer(bytes(8)), (npts, npts))
+            if self.heating_only_approximation
+            else np.zeros((npts, npts))
+        )
         bands: dict[int, tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]] = {}
         for (Z, _), transitions in self.excitationlists.items():
             if Z in self._balanced_elements:
@@ -1801,10 +1835,13 @@ class SpencerFanoSolver:
         # sets only its width J and not the shape. An autoionisation channel has no such
         # distribution: its primary loses exactly ionpot_ev, so it uses the band of an excitation.
         self._require_not_solved("add ionisation")
-        if self.heating_only_approximation or n_ion == 0.0:
+        if self.heating_only_approximation or n_ion == 0.0 or not channel.xs_grid.any():
             # leave the ionisation loss out of the matrix. add_ionisation keeps the ion
             # registration and the channel data that the analysis reads. A zero population adds
             # nothing, and a balanced element builds the fill when its population changes.
+            # A channel with no cross section on the grid, for example a shell with a potential above
+            # emax_ev, also adds nothing. Each term of its fill is zero, but the fill took as much time as
+            # the fill of an active shell. The channel record stays, so a rate query gives zero.
             return
         if matrix is None:
             self._sfmatrix_writes += 1
@@ -2601,7 +2638,9 @@ class SpencerFanoSolver:
         stage_matrix = self._stage_matrices.get((Z, ion_stage))
         if stage_matrix is not None:
             return stage_matrix
-        channels = self._ionisation_channels.get((Z, ion_stage), [])
+        # a channel with no cross section on the grid adds nothing, so a stage with only such channels has no
+        # unit matrix. A unit matrix of zeros took a full share of BALANCE_STAGE_MATRIX_MAX_BYTES.
+        channels = [channel for channel in self._ionisation_channels.get((Z, ion_stage), []) if channel.xs_grid.any()]
         npts = len(self.engrid)
         bytes_used = sum(matrix.nbytes for matrix in self._stage_matrices.values())
         if (
@@ -2972,7 +3011,18 @@ class SpencerFanoSolver:
         # triangular. KF92 solve it with a "standard matrix technique" that they do not name.
         # Back-substitution from the highest energy down uses the triangular form, and it is much
         # faster than a general LU solve.
-        yvec_reference = solve_upper_triangular(self.sfmatrix, self.rhsvec, diag_add=lossvec)
+        if self.heating_only_approximation:
+            # the matrix is zero, so the loss function alone is the diagonal of the equation, and each row
+            # gives its y with one division. The triangular solve gave the same y from a matrix of zeros.
+            # The division broadcasts a right-hand side of a different shape, and the triangular solve raised
+            # for one. The other checks are those of solve_upper_triangular(), so a bad value raises as it
+            # does there.
+            if np.shape(self.rhsvec) != lossvec.shape:
+                msg = f"rhsvec has the shape {np.shape(self.rhsvec)}, but the energy grid has the shape {lossvec.shape}"
+                raise ValueError(msg)
+            yvec_reference = self.rhsvec / _check_triangular_inputs(None, self.rhsvec, lossvec)
+        else:
+            yvec_reference = solve_upper_triangular(self.sfmatrix, self.rhsvec, diag_add=lossvec)
         self.yvec = yvec_reference * self.deposition_ev_per_s_per_cm3 / self.E_init_ev
         # the caller reads the solution, and every fraction and rate coefficient integrates it, so an
         # in-place write would silently change them. A write must raise at the mutation site, as for engrid.
