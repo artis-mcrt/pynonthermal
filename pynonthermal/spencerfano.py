@@ -382,9 +382,10 @@ NCELLS_SECOND_INTEGRAL_SUBGRID: int = 2
 # calculate_N_e() uses a lowest energy in the ionisation integrals of each channel (see
 # SpencerFanoSolver._calculate_N_e()). It is the larger of the first fraction of emin_ev and the second
 # fraction of the ionisation potential I of the channel. The second fraction keeps the digits of the energy
-# in the sum 2E + I. The first fraction decreases the quadrature error at the lowest energy if the cross
-# section has a step or a square root at I. For a cross section that increases linearly from I, the first
-# fraction moves N(0) slightly away from the limit.
+# in the sum 2E + I. If the cross section has a step at I, N(E) has no limit at zero energy, and the first
+# fraction gives the energy of the value N(0). For a cross section that increases from zero at I, the first
+# fraction moves N(0) slightly away from the limit. With nodes of equal spacing, the first fraction also
+# decreased a quadrature error for a step or a square root at I (see SUBGRID_NODE_RATIO).
 N_E_ZERO_ENERGY_EMIN_FRACTION: float = 1e-6
 N_E_ZERO_ENERGY_IONPOT_FRACTION: float = 1e-11
 
@@ -3338,8 +3339,8 @@ class SpencerFanoSolver:
 
         N(0) is approximately equal to the limit from positive energies if each ionisation cross section
         increases linearly from zero at or above its ionisation potential. The built-in ionisation cross
-        sections do this. A square root at the ionisation potential gives a finite limit, but N(0) can then
-        be too large.
+        sections do this. A square root at the ionisation potential also gives a finite limit, and N(0) is
+        approximately equal to that limit.
 
         The integrand of an ionisation integral can have a step at the ionisation potential. A cross section
         function with a step there can give it. An array of a smooth cross section can also give it, because
@@ -3553,7 +3554,9 @@ class SpencerFanoSolver:
                     width_switch = min(
                         float(arr_e_p_low[1] - arr_e_p_low[0]) / (SUBGRID_NODE_RATIO - 1.0), en_upper_low - ionpot_ev
                     )
-                    # width_lower is zero if 2E is below the rounding of the potential
+                    # The lowest energy of the channel keeps width_lower above zero (see
+                    # N_E_ZERO_ENERGY_IONPOT_FRACTION). The first comparison protects the logarithm if that
+                    # constant becomes smaller than the rounding of the potential.
                     if 0.0 < width_lower < width_switch:
                         npts_ratio = math.ceil(math.log(width_switch / width_lower) / math.log(SUBGRID_NODE_RATIO)) + 1
                         arr_e_p_ratio = ionpot_ev + np.geomspace(width_lower, width_switch, num=npts_ratio)

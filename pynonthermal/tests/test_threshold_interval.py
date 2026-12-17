@@ -242,7 +242,8 @@ def test_n_e_at_a_small_energy_with_a_step_at_the_potential(ionpot_ev: float) ->
     # decreases by a factor of 10. With nodes of equal spacing, the first panel of that integral gave an N(E)
     # proportional to 1 / E, and these increases were more than 300 and 3000 times too large. The potential
     # of 35.4 eV is below the middle of its grid interval, and 38.9 eV is above it. Before the y of the active
-    # part, N(E) had y = 0 below that middle, so the error was only at 38.9 eV.
+    # part, N(E) had y = 0 below that middle, so the error was only at 38.9 eV. The energies of the test are
+    # above the lowest energy of the ionisation integrals (see N_E_ZERO_ENERGY_EMIN_FRACTION).
     def xs(energies_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         return np.where(energies_ev > ionpot_ev, 1e-16, 0.0)
 

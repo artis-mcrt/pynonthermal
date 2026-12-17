@@ -100,9 +100,10 @@ def test_n_e_below_emin_with_a_very_small_potential() -> None:
 def test_n_e_at_zero_energy_with_a_square_root_at_the_potential() -> None:
     # A cross section that increases as the square root of E' - I gives a finite limit of N(E) at zero
     # energy. The integrand of the integral from 2E + I is then in proportion to 1 / sqrt(2E) at its lower
-    # limit, and the trapezoidal rule gives too much in the first interval. A smaller lowest energy makes
-    # this error larger. A fine quadrature gives a limit of 1.0024 times N(0.01 eV). N(0) is 1.19 times
-    # N(0.01 eV) with the lowest energy 1e-6 emin_ev, and 18 times with 1e-11 I only.
+    # limit. A fine quadrature gives a limit of 1.0024 times N(0.01 eV). The nodes with a constant ratio of
+    # E' - I give this limit (see SUBGRID_NODE_RATIO). With nodes of equal spacing, the trapezoidal rule gave
+    # too much in the first interval, and a smaller lowest energy made this error larger. N(0) was then 1.19
+    # times N(0.01 eV) with the lowest energy 1e-6 emin_ev, and 18 times with 1e-11 I only.
     ionpot_ev = 13.6
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=300, npts=300)
     sf.add_ionisation_channel(
@@ -111,5 +112,4 @@ def test_n_e_at_zero_energy_with_a_square_root_at_the_potential() -> None:
     sf.override_n_e(1e5)
     sf.solve(deposition_ev_per_s_per_cm3=1e3)
 
-    n_e_small = sf.calculate_N_e(0.01)
-    assert n_e_small < sf.calculate_N_e(0.0) < 3 * n_e_small
+    assert math.isclose(sf.calculate_N_e(0.0) / sf.calculate_N_e(0.01), 1.0024, rel_tol=1e-3)
