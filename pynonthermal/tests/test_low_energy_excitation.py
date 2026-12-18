@@ -204,6 +204,7 @@ def test_internal_level_data_excludes_the_transitions_below_emin() -> None:
     epsilons = [transition.epsilon_trans_ev for transition in sf.excitationlists[26, 2].values()]
     assert len(epsilons) == 768
     assert min(epsilons) >= sf.engrid[0]
-    # the tolerance allows a small change of the solver in a different pull request
-    assert math.isclose(sf.get_frac_excitation_tot(), 0.2662, abs_tol=2e-4)
+    # The fraction is 0.26619. With the change of the threshold interval in #165, it is 0.26604. The reference
+    # value and its tolerance allow the two values.
+    assert math.isclose(sf.get_frac_excitation_tot(), 0.2661, abs_tol=2e-4)
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)

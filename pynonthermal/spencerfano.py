@@ -1426,7 +1426,7 @@ class SpencerFanoSolver:
         fine-structure transitions far below any usable emin_ev. Pass verbose=True to the solver to see how
         many transitions were dropped.
 
-        The lower limit agrees with ARTIS, which excludes each transition with an energy below its lower
+        The lower limit agrees with ARTIS, which drops each transition with an energy below its lower
         grid limit SF_EMIN (artis-mcrt/artis#459). A transition with an energy of exactly emin_ev stays.
         add_excitation() has a different rule: it accepts a transition below emin_ev.
 
@@ -1711,8 +1711,8 @@ class SpencerFanoSolver:
             # the Series with a numpy float uses the dtype of the column. Then a Float32 column gave a wrong
             # count, and a Decimal column raised an error. Polars puts a nan energy above emax_ev.
             n_below_grid = dftransitions_allenergies.filter(pl.col("epsilon_trans_ev") < self.engrid[0]).height
-            # the last count is not the number of stored transitions: the loop below also drops each transition
-            # with a cross section of zero
+            # the last count includes each transition with a cross section of zero. The loop below drops those
+            # transitions, so the count can be above the number of stored transitions.
             print(
                 f"  dropped {n_below_grid} transition(s) below emin_ev={self.engrid[0]} eV and"
                 f" {len(dftransitions_allenergies) - len(dftransitions) - n_below_grid} above"
