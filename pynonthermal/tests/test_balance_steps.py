@@ -207,6 +207,67 @@ def test_balance_fills_no_matrix_for_a_stage_without_terms(monkeypatch: pytest.M
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
 
 
+def test_balance_fills_no_matrix_for_a_stage_with_only_inactive_channels(monkeypatch: pytest.MonkeyPatch) -> None:
+    # O II has a potential of 35.1 eV, above the emax_ev of 30 eV. Each of its channels has no cross section on
+    # the grid, so O II has no terms in the matrix. The balance thus fills no matrix when O II has a large decrease.
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=30, npts=128)
+    sf.add_element(Z=8, n_elem=1e8, recomb_ratecoeffs={2: 1e-12})
+    assert sf._ionisation_channels[8, 2]
+    assert not any(channel.xs_grid.any() for channel in sf._ionisation_channels[8, 2])
+    sf.solve(deposition_ev_per_s_per_cm3=1e6)
+    n_before = sf.ionpopdict[8, 2]
+    rebuilds = []
+    rebuild = sf._rebuild_sfmatrix
+
+    def count_rebuild() -> None:
+        rebuilds.append(1)
+        rebuild()
+
+    monkeypatch.setattr(sf, "_rebuild_sfmatrix", count_rebuild)
+    sf.solve(deposition_ev_per_s_per_cm3=1e-12)
+    assert sf.ionpopdict[8, 2] < 1e-7 * n_before
+    assert not rebuilds
+    assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
+
+
+# the top stage O III of this short chain takes a part of the ionisation, which is not the subject here
+@pytest.mark.filterwarnings("ignore:.*of the ionisation events of the element leave the chain")
+def test_heating_only_balance_fills_no_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
+    # In the heating-only approximation no stage has terms in the matrix, and the matrix is a read-only view of
+    # one zero. A large decrease of a population thus starts no fill. The restore of a failed solve also keeps the
+    # last solution and writes nothing.
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=300, npts=128, heating_only_approximation=True)
+    sf.add_element(Z=8, n_elem=1e8, recomb_ratecoeffs={2: 1e-12, 3: 3e-12})
+    sf.solve(deposition_ev_per_s_per_cm3=1e6)
+    n_before = sf.ionpopdict[8, 2]
+    rebuilds = []
+    rebuild = sf._rebuild_sfmatrix
+
+    def count_rebuild() -> None:
+        rebuilds.append(1)
+        rebuild()
+
+    monkeypatch.setattr(sf, "_rebuild_sfmatrix", count_rebuild)
+    sf.solve(deposition_ev_per_s_per_cm3=1e-35, balance_tol=1e-8)
+    assert sf.ionpopdict[8, 2] < 1e-7 * n_before
+    assert not rebuilds
+    populations = dict(sf.ionpopdict)
+    yvec = sf.yvec.copy()
+
+    with monkeypatch.context() as patch:
+        # two iterations are too few for a solve at 1e6, so the balance raises a RuntimeError
+        patch.setattr(pynonthermal.spencerfano, "BALANCE_MAXITER", 2)
+        with pytest.raises(RuntimeError, match="did not converge in 2 iterations"):
+            sf.solve(deposition_ev_per_s_per_cm3=1e6)
+    assert sf.ionpopdict == populations
+    np.testing.assert_array_equal(sf.yvec, yvec)
+    assert not rebuilds
+    assert not sf._sfmatrix_stale
+    assert not sf.sfmatrix.any()
+    assert not sf.sfmatrix.flags.writeable
+    assert math.isclose(sf.get_frac_heating(), 1.0, rel_tol=1e-9)
+
+
 @pytest.mark.filterwarnings("ignore:.*of the ionisation events of the element leave the chain")
 def test_balance_fills_the_matrix_once_for_two_elements(monkeypatch: pytest.MonkeyPatch) -> None:
     # The top stages of two elements have a large decrease in the same iteration (see

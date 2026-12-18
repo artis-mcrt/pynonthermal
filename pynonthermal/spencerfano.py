@@ -2707,9 +2707,11 @@ class SpencerFanoSolver:
         precision_lost = False
         for ion_stage in element.ion_stages:
             if self.heating_only_approximation or not (
-                self._ionisation_channels.get((Z, ion_stage), []) or element.excitation_unit_bands.get(ion_stage, {})
+                any(channel.xs_grid.any() for channel in self._ionisation_channels.get((Z, ion_stage), []))
+                or element.excitation_unit_bands.get(ion_stage, {})
             ):
-                # the stage has no terms in the matrix, so its population has no residue there
+                # The stage has no terms in the matrix, so its population has no residue there. A channel with
+                # no cross section on the grid adds nothing (see _add_ionisation_channel_to_matrix()).
                 continue
             n_old = self.ionpopdict[(Z, ion_stage)]
             n_new = populations[ion_stage]
