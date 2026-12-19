@@ -204,7 +204,7 @@ def test_internal_level_data_excludes_the_transitions_below_emin() -> None:
     epsilons = [transition.epsilon_trans_ev for transition in sf.excitationlists[26, 2].values()]
     assert len(epsilons) == 768
     assert min(epsilons) >= sf.engrid[0]
-    # The fraction is 0.26619. With the change of the threshold interval in #165, it is 0.26604. The reference
-    # value and its tolerance allow the two values.
-    assert math.isclose(sf.get_frac_excitation_tot(), 0.2661, abs_tol=2e-4)
+    # The fraction was 0.26619 before the term of the active part of each ionisation (see
+    # IonisationChannel.xs_grid).
+    assert math.isclose(sf.get_frac_excitation_tot(), 0.26604, abs_tol=5e-5)
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
