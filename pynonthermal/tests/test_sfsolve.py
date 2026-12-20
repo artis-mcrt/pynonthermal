@@ -288,8 +288,9 @@ def test_grid_error_of_the_default_grid() -> None:
     # inputs at the left end of each interval and the rule with them at the middle give the same limit to 2e-4.
     # With the loss function and the cross sections at the left end of each grid interval, the errors of this
     # grid were +1.24% (heating), -0.66% (ionisation), -2.16% (excitation), and -1.02% (rate coefficient).
-    # With them at the middle, the errors are +0.01%, -0.19%, +0.32%, and -0.26%. For 41 grids from 3600 to
-    # 4600 points, the largest errors are 0.17%, 0.30%, 0.32%, and 0.45%.
+    # With them at the middle, the errors were +0.01%, -0.19%, +0.32%, and -0.26%. With the term of the active
+    # part of each shell (see IonisationChannel.xs_grid), the errors are -0.04%, -0.10%, +0.29%, and -0.14%.
+    # For 41 grids from 3600 to 4600 points, the largest errors are 0.08%, 0.14%, 0.29%, and 0.19%.
     n_ion = 1.0e6
     with pynonthermal.SpencerFanoSolver() as sf:
         assert len(sf.engrid) == 4096
@@ -321,7 +322,10 @@ def test_inputs_are_at_the_middle_of_each_grid_interval() -> None:
         sf.override_n_e(1e7)
         xs_grid = sf._ionisation_channels[(10, 1)][0].xs_grid
         above = sf.engrid > 30.0
-        assert np.array_equal(xs_grid[above], bethe_like_xs(sf.engrid_mid[above]))
+        # the first column above the potential also has the cross section between the potential and its grid point
+        first_column = int(np.flatnonzero(above)[0])
+        assert np.array_equal(xs_grid[first_column + 1 :], bethe_like_xs(sf.engrid_mid[first_column + 1 :]))
+        assert xs_grid[first_column] > bethe_like_xs(sf.engrid_mid[first_column : first_column + 1])[0]
         assert not xs_grid[~above].any()
         xs_vec = sf.excitationlists[(10, 1)]["line"].xs_vec
         at_or_above = sf.engrid_mid >= 12.0
@@ -346,8 +350,10 @@ def test_inputs_are_at_the_middle_of_each_grid_interval() -> None:
     ],
 )
 def test_fractions_sum_to_one_at_the_start_of_an_ionisation(ionpot_ev: float, first_column: int) -> None:
-    # a direct ionisation starts at the first grid point above the potential, also where the middle of the
-    # interval that contains the potential is above it. The matrix and the analysis use the same columns.
+    # A direct ionisation starts at the first grid point above the potential. It starts there also if the
+    # middle of the interval that contains the potential is above the potential. The column of that grid point
+    # also has the integral of the cross section from the potential to the grid point, per deltaen. The matrix
+    # and the analysis use the same columns.
     def xs(en_ev: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         u = np.maximum(np.asarray(en_ev, dtype=np.float64) / ionpot_ev, 1.0)
         return 1e-16 * np.log(u) / u
@@ -358,7 +364,11 @@ def test_fractions_sum_to_one_at_the_start_of_an_ionisation(ionpot_ev: float, fi
         sf.override_n_e(1e6)
         xs_grid = sf._ionisation_channels[(10, 1)][0].xs_grid
         assert not xs_grid[:first_column].any()
-        assert xs_grid[first_column] == xs(sf.engrid_mid[first_column : first_column + 1])[0] > 0.0
+        arr_en_active = np.linspace(ionpot_ev, float(sf.engrid[first_column]), 20001)
+        xs_below_grid_point = float(np.trapezoid(xs(arr_en_active), arr_en_active)) / sf.deltaen
+        xs_at_middle = xs(sf.engrid_mid[first_column : first_column + 1])[0]
+        assert xs_at_middle > 0.0
+        assert math.isclose(xs_grid[first_column] - xs_at_middle, xs_below_grid_point, rel_tol=2e-3)
         sf.solve(deposition_ev_per_s_per_cm3=1e8)
         assert sf.get_frac_ionisation_tot() > 0.1
         assert abs(sf.get_frac_sum() - 1.0) < 1e-12
