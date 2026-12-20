@@ -18,7 +18,7 @@ def _get_dense_hydrogen() -> pynonthermal.SpencerFanoSolver:
 
 def test_balance_reduces_a_trial_step_above_the_limit() -> None:
     # The loss function at 0.1 eV is valid below 6.721e16 cm^-3. The solution is at 6.049e16 cm^-3. The
-    # first trial step from the provisional populations gave 7.427e16 cm^-3, and solve() raised an error.
+    # first trial step from the provisional populations gave 7.43e16 cm^-3, and solve() raised an error.
     deposition = 1.4919643291051824e23
     sf = _get_dense_hydrogen()
     sf.solve(deposition_ev_per_s_per_cm3=deposition, balance_tol=1e-8)
@@ -157,7 +157,7 @@ def test_verbose_output_gives_each_reduced_step(capsys: pytest.CaptureFixture[st
 def test_balance_fills_the_matrix_again_after_a_large_population_decrease() -> None:
     # The balance adds the change of each population to the matrix. After the decrease of O II from
     # 5.7e7 to 6.9e-13 cm^-3, the residue of the sum was larger than the terms of O II. The heating
-    # fraction was 0.123 and the energy sum was 0.861. These two values change with the rounding.
+    # fraction was then about one half of the correct value, and the energy sum was below 0.9.
     sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=300, npts=128)
     sf.set_temperature(6000)
     sf.add_element(Z=8, n_elem=1e8, recomb_ratecoeffs={2: 1e-12})
@@ -176,7 +176,7 @@ def test_balance_fills_the_matrix_again_after_a_large_population_decrease() -> N
     np.testing.assert_allclose(sf.sfmatrix, sf_fresh.sfmatrix, rtol=1e-9, atol=0.0)
     np.testing.assert_allclose(sf.yvec, sf_fresh.yvec, rtol=1e-9)
     assert math.isclose(sf.get_frac_heating(), sf_fresh.get_frac_heating(), rel_tol=1e-9)
-    # the heating fraction was 0.123 with the residue in the matrix, and it is above 0.2 without it
+    # the heating fraction was below 0.15 with the residue in the matrix, and it is above 0.2 without it
     assert sf.get_frac_heating() > 0.2
     assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
 

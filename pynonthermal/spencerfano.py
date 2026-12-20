@@ -2747,7 +2747,7 @@ class SpencerFanoSolver:
         # The rounding residue of a stage is about the machine precision times its sum in _sfmatrix_population_sums.
         # A new population that is much smaller than that sum has no precision in the matrix. After a decrease of
         # O II from 5.7e7 to 6.9e-13 cm^-3, the residue was larger than the terms of the new population. The energy
-        # sum was then 0.86.
+        # sum was then below 0.9.
         precision_lost = False
         for ion_stage in element.ion_stages:
             if self.heating_only_approximation or not (
