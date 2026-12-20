@@ -228,8 +228,9 @@ def test_balance_keeps_the_electron_count_of_each_auger_event() -> None:
                 sf_fixed.get_ionisation_ratecoeff(26, ion_stage, n_ejected),
                 rel_tol=1e-12,
             )
-    # reference values for this grid, these recombination rate coefficients, and this deposition rate density
-    assert sf.get_ionisation_ratecoeff(26, 3, 2) == pytest.approx(6.96e-6, rel=2e-3)
+    # reference values for this grid, these recombination rate coefficients, and this deposition rate density.
+    # The first value was 6.953e-6 before the term of the active part (see IonisationChannel.xs_grid).
+    assert sf.get_ionisation_ratecoeff(26, 3, 2) == pytest.approx(6.971e-6, rel=2e-3)
     assert sf.get_ionisation_ratecoeff(26, 3, 3) == pytest.approx(9.82e-7, rel=2e-3)
 
     # The ions of the ionisations above Fe IV go to Fe IV. Thus the rate across the cut below Fe IV is
