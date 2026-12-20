@@ -486,6 +486,15 @@ class IonisationChannel:
     channels.
     """
 
+    xs_active_part: float = 0.0
+    """The term of the active part in xs_grid [cm^2].
+
+    It is the integral of the cross section from ionpot_ev to the first grid point above it, divided by the
+    grid spacing. xs_grid has this term in the column of that grid point (see xs_grid). Without the term,
+    that value of xs_grid is the cross section at the middle of the grid interval. The term is zero for an
+    autoionisation channel, and for a potential that is not below a grid point.
+    """
+
     @property
     def n_auger_electrons(self) -> int:
         """The number of Auger electrons in the source term of one ionisation.
@@ -705,6 +714,8 @@ class IonisationChannel:
 
         # the array is a fresh copy, so the writes below are safe
         xs_grid.flags.writeable = True
+        # the term of the active part of a direct ionisation (see IonisationChannel.xs_active_part)
+        xs_active_part = 0.0
         if autoionisation:
             # no electron below the threshold can excite the level, so the cross section there is
             # zero, and the value at the threshold stays. This is the rule of
@@ -744,7 +755,8 @@ class IonisationChannel:
                 if arr_enev_active[0] > ionpot_ev:
                     # these energies are between the grid points, so the message of a bad value gives its energy
                     xs_active = _evaluate_xs(xs, arr_enev_active, name)
-                    xs_grid[first_column] += float(xs_active.mean()) * width_active / float(arr_enev[1] - arr_enev[0])
+                    xs_active_part = float(xs_active.mean()) * width_active / float(arr_enev[1] - arr_enev[0])
+                    xs_grid[first_column] += xs_active_part
         xs_grid.flags.writeable = False
 
         # the warning comes after the last check, so that a rejected call gives only its error
@@ -761,6 +773,7 @@ class IonisationChannel:
             n_ejected=n_ejected,
             auger_electron_energy_ev=float(auger_ev),
             autoionisation=autoionisation,
+            xs_active_part=xs_active_part,
         )
 
 

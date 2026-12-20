@@ -168,6 +168,26 @@ def test_n_e_has_the_ionisations_of_the_active_part() -> None:
     assert math.isclose(integral, 2.0 * rate, rel_tol=1e-2)
 
 
+def test_n_e_with_no_cross_section_at_the_middle_of_the_first_column() -> None:
+    # On 77 points, the first grid point above the potential is at 10.2105 eV, and the middle of its interval
+    # is at 10.87 eV, above the narrow cross section. Thus the first column holds only the term of the active
+    # part, and the matrix has only the ionisations of the active part. Both electrons of these ionisations
+    # are below 0.0105 eV. The weight of y had the term of the active part, so N(E) also read the function
+    # from 10.2105 eV to 10.8 eV with y of the first column. The integral of N(E) was then 2195 times the
+    # ionisation rate.
+    sf = _get_narrow_channel_solver(77)
+    channel = sf._ionisation_channels[8, 1][0]
+    assert np.flatnonzero(channel.xs_grid).tolist() == [7]
+    assert channel.xs_grid[7] == channel.xs_active_part > 0.0
+    assert _xs_narrow(sf.engrid_mid[7:8])[0] == 0.0
+    rate = sf.get_ionisation_ratecoeff(8, 1) * 1e8
+    assert rate > 0.0
+    arr_en_ev = np.linspace(0.0, 0.02, 801)
+    integral = float(np.trapezoid([sf.calculate_N_e(en_ev) for en_ev in arr_en_ev], arr_en_ev))
+    assert math.isclose(integral, 2.0 * rate, rel_tol=1e-2)
+    assert [sf.calculate_N_e(en_ev) for en_ev in (0.02, 0.1, 0.5, 1.0)] == [0.0, 0.0, 0.0, 0.0]
+
+
 @pytest.mark.parametrize("grid_point_ev", [31.0, 100.0])
 def test_potential_one_rounding_step_below_a_grid_point(grid_point_ev: float) -> None:
     # (engrid + ionpot_ev) / 2 rounded to the grid point, so the upper limit of the energy loss was two times
@@ -273,6 +293,7 @@ def test_n_e_has_no_ionisation_that_the_matrix_does_not_have() -> None:
     sf.override_n_e(1e6)
     sf.solve(deposition_ev_per_s_per_cm3=1e5)
     assert not sf._ionisation_channels[8, 1][0].xs_grid.any()
+    assert sf._ionisation_channels[8, 1][0].xs_active_part == 0.0
     assert sf.get_ionisation_ratecoeff(8, 1) == 0.0
     # the energy of 0.02 eV has nodes of the first integral in the range of the cross section
     assert xs(np.linspace(10.22, 10.24, 65)).any()

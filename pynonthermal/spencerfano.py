@@ -3695,15 +3695,24 @@ class SpencerFanoSolver:
         # active part. xs_grid is zero below the middle of the interval that contains ionpot_ev, so the
         # weight of _get_y_weighted_by_xs() gave y = 0 there. N(E) then did not have a part of these
         # ionisations.
-        arr_y = self._get_y_weighted_by_xs(channel.xs_grid, arr_en_ev)
+        #
+        # If the term of the active part is zero, the matrix has no ionisation of the active part. This occurs
+        # if the energies of from_xs() do not find a narrow feature. N(E) then also has no such ionisation.
+        if channel.xs_active_part <= 0.0:
+            return self._get_y_weighted_by_xs(channel.xs_grid, arr_en_ev)
         # the same column as in IonisationChannel.from_xs()
         first_column = int(np.count_nonzero(self.engrid <= channel.ionpot_ev))
-        # If the column has no cross section, the matrix has no ionisation of the active part. This occurs if
-        # the energies of from_xs() do not find a narrow feature. N(E) then also has no such ionisation.
-        if 0 < first_column < len(self.engrid) and channel.xs_grid[first_column] > 0.0:
-            active = (arr_en_ev > channel.ionpot_ev) & (arr_en_ev < self.engrid[first_column])
-            arr_y = np.where(active, self.yvec[first_column], arr_y)
-        return arr_y
+        # Outside the active part, the weight is the cross section at the middle energies, as in the matrix.
+        # That cross section does not have the term of the active part. With the term in the weight, a first
+        # column with a cross section of zero at its middle energy had a weight. N(E) then read the function
+        # with y of that column up to the next middle energy, and the matrix has no such ionisation. For the
+        # narrow cross section of test_threshold_interval.py on 77 points, N(E) had 2195 electrons for each
+        # ionisation.
+        xs_mid = channel.xs_grid.copy()
+        # the sum of two values that are not below zero is at least the term, so the difference is not below zero
+        xs_mid[first_column] -= channel.xs_active_part
+        active = (arr_en_ev > channel.ionpot_ev) & (arr_en_ev < self.engrid[first_column])
+        return np.where(active, self.yvec[first_column], self._get_y_weighted_by_xs(xs_mid, arr_en_ev))
 
     def _get_xs_of_direct_channel(
         self, channel: IonisationChannel, arr_en_ev: npt.NDArray[np.float64]

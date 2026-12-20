@@ -636,7 +636,9 @@ A direct ionisation starts at the first grid point above its potential. The grid
 the potential is active only above the potential, and its column also holds electrons that cannot ionise.
 Thus the solver gives the cross section of that active part to the column of the first grid point above
 the potential. It integrates the cross section from the potential to that grid point with 16 values.
-Thus a cross section that starts inside a grid interval gives ionisation on each grid.
+Thus the matrix has the cross section of that active part on each grid. Above that grid point, each
+column has the cross section at the middle of its grid interval. The solver does not find a feature that
+is between two of the 16 values, or between two of the middle energies.
 
 `sf.calculate_N_e()` also integrates over a domain just above the ionisation potential that is narrower
 than one grid interval. The solver calls a function at these energies, and it interpolates an array. If
