@@ -62,10 +62,11 @@ def test_balance_stops_the_reduced_steps_at_the_limit(deposition: float) -> None
     assert sf.get_n_e() == pytest.approx(5.377e16, rel=1e-3)
 
 
-def test_balance_gives_one_error_text_near_the_critical_deposition_rate() -> None:
+def test_balance_near_the_critical_deposition_rate(capsys: pytest.CaptureFixture[str]) -> None:
     # A bisection finds the largest deposition rate that has a solution. Its last steps are a few parts in 1e16
     # apart, so the root of charge neutrality is within rounding of the limit there. Each failed solve gives the
     # error of the balance (see BALANCE_N_E_LIMIT_RTOL).
+    n_e_limit = pynonthermal.base._get_n_e_limit(0.1)
     lower, upper = 1e23, 1e24
     errors = []
     while lower < (middle := math.sqrt(lower * upper)) < upper:
@@ -76,12 +77,27 @@ def test_balance_gives_one_error_text_near_the_critical_deposition_rate() -> Non
             errors.append(str(exc))
             upper = middle
         else:
-            assert sf.get_n_e() < pynonthermal.base._get_n_e_limit(0.1)
+            assert sf.get_n_e() < n_e_limit
             lower = middle
     assert len(errors) > 20
     assert all("the last trial step gave a free electron density at or above" in error for error in errors)
     # the tolerance allows a small change of the source of the solver
     assert lower == pytest.approx(1.927e23, rel=1e-2)
+
+    # The solution at the largest rate is very near the limit, so the balance needs many reduced steps to find
+    # it. A maximum of 30 reduced steps is too small for this solution.
+    sf = pynonthermal.SpencerFanoSolver(emin_ev=0.1, emax_ev=1000, npts=128, verbose=True)
+    sf.add_element(Z=1, n_elem=6.721055158836534e17, recomb_ratecoeffs={2: 1e-12})
+    sf.solve(deposition_ev_per_s_per_cm3=lower)
+    n_reduced_steps = sum("The step is " in line for line in capsys.readouterr().out.splitlines())
+    assert 30 < n_reduced_steps < sf.balance_iterations
+    n_e = sf.get_n_e()
+    assert (1.0 - 1e-9) * n_e_limit < n_e < n_e_limit
+    assert math.isclose(sf.get_frac_sum(), 1.0, rel_tol=1e-12)
+    # the populations of the solution give the ionisation rate that is equal to the recombination rate
+    assert math.isclose(
+        sf.ionpopdict[1, 1] * sf.get_ionisation_ratecoeff(1, 1), sf.ionpopdict[1, 2] * n_e * 1e-12, rel_tol=1e-6
+    )
 
 
 def test_balance_starts_again_after_a_stop_at_the_limit() -> None:
