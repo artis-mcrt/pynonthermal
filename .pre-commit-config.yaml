@@ -56,7 +56,3 @@ repos:
             pass_filenames: false
             always_run: true
             require_serial: true
-
-ci:
-    skip: [ty]
-    autoupdate_schedule: quarterly
