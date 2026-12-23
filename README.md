@@ -419,11 +419,11 @@ The [iron notebook](https://github.com/artis-mcrt/pynonthermal/blob/main/fe_ionb
 
 ## Complete example: pure-oxygen plasma
 
-This example compares the energy channels in a pure-oxygen plasma with the lower panel of Figure 2.
+This example compares the energy channels in a pure-oxygen plasma with the lower panel of Figure 2 of
+[Kozma and Fransson (1992, ApJ, 390, 602–621, doi:10.1086/171311)](https://ui.adsabs.harvard.edu/abs/1992ApJ...390..602K/abstract).
 The authors label that panel `dη/dE`.
 The example uses the same electron fraction (0.01) and upper energy limit (3 keV) with the atomic data in pynonthermal.
 The authors define `E₀` as the lowest excitation or ionisation energy. This example sets the lower grid limit to 1 eV.
-[C. Kozma and C. Fransson (1992), “Gamma-Ray Deposition and Nonthermal Excitation in Supernovae”, *The Astrophysical Journal*, 390, 602–621, DOI 10.1086/171311](https://doi.org/10.1086/171311)
 
 <!-- test -->
 ```python
@@ -899,4 +899,4 @@ Format, and GitHub shows them under "Cite this repository".
 
 ## License
 
-Distributed under the MIT license. See [LICENSE](LICENSE) for details.
+Distributed under the MIT license. See [LICENSE](https://github.com/artis-mcrt/pynonthermal/blob/main/LICENSE) for details.

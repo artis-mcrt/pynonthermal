@@ -22,3 +22,7 @@ Byte-per-byte description of file: ci.dat (391 records)
 for f1(x) at 0.02<x<10.
 2. At x<0.27 it is more adequate to use the following expression for f2(x):
              f2(x)=0.5*(ln x)**2+0.577722*(ln x)+1
+
+Note from pynonthermal: collion.txt and collion-AR1985.txt each hold 400 records. The 9 records
+that ci.dat does not have are the fits of Co I to Co III. These fits have no published source.
+They lie between the fits of Fe and Ni.

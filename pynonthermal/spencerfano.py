@@ -504,10 +504,10 @@ class SpencerFanoSolver:
 
     Every cross section is adjustable. add_excitation() and add_ionisation_channel() each take one
     custom cross section. The cross section is a function of the energy, or an array of cross
-    sections at every energy of the solver energy grid. A channel of add_ionisation_channel() has
-    three more options. It can remove more than one electron (n_ejected). It can start from a
-    metastable level (level_energy_ev). It can be an excitation autoionisation (autoionisation=True),
-    which emits its electrons as Auger electrons at one energy.
+    sections at every energy of engrid_mid, the middle of each grid interval. A channel of
+    add_ionisation_channel() has three more options. It can remove more than one electron
+    (n_ejected). It can start from a metastable level (level_energy_ev). It can be an excitation
+    autoionisation (autoionisation=True), which emits its electrons as Auger electrons at one energy.
 
     The built-in channels have no Auger electrons by default. With use_km1993_auger=True, they use
     the Auger data of KM93 in the method of ARTIS (S20): see __init__().
@@ -599,7 +599,8 @@ class SpencerFanoSolver:
 
         lotz_a_cm2_ev2 is the constant A [cm^2 eV^2] of the Lotz formula
         sigma = A q ln(E / P) / (E P). The built-in cross section of every shell without a fit
-        uses this formula (every element above Ni, and some ions below it). The default is the
+        uses this formula. These shells are those of every element above Ni, of each element below
+        Ni that has no fit, and of Co IV and the higher stages of Co. The default is the
         Axelrod value of 1.33e-14, and pynonthermal.axelrod.LOTZ_A_CM2_EV2_LOTZ1967 is the Lotz
         value of 4.5e-14. See the comment in pynonthermal.axelrod for the references. The solver
         warns with a LotzApproximationWarning when it adds a Lotz channel. The estimate of the
@@ -2246,8 +2247,9 @@ class SpencerFanoSolver:
         ionpot_ev:
             the ionisation potential of the channel in eV, or the excitation energy of the
             autoionising level of an autoionisation channel. It must be between emin_ev and emax_ev.
-            A direct ionisation must have it below emax_ev. The cross section must be zero at and
-            below it. An autoionisation channel keeps its value at that energy.
+            A direct ionisation must have it below engrid[-2], the start of the last interval below
+            emax_ev (see below). The cross section must be zero at and below it. An autoionisation
+            channel keeps its value at that energy.
         xs_vec:
             the cross sections in cm^2, either as a function of an array of energies [eV] or as an
             array at every energy of the SpencerFanoSolver.engrid_mid array (the middle of each grid
