@@ -299,7 +299,7 @@ def Psecondary_vec(
 
     # below the ionisation threshold there are no secondaries (and the normalisation
     # atan((e_p - ionpot_ev) / 2 / J) would be zero or negative)
-    norm = np.arctan((arr_e_p - ionpot_ev) / 2.0 / J)
+    norm: npt.NDArray[np.float64] = np.arctan((arr_e_p - ionpot_ev) / 2.0 / J)
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(arr_e_p > ionpot_ev, 1.0 / J / norm / (1 + (arr_e_s / J) ** 2), 0.0)
 

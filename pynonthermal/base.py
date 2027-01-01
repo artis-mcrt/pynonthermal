@@ -239,7 +239,8 @@ def _get_lossvec(energies_ev: npt.NDArray[np.float64], n_e_cgs: float) -> npt.ND
     if invalid.any():
         # the scalar function gives the message of the first energy where the logarithm is not positive
         electronlossfunction(float(arr_en_ev[np.argmax(invalid)]), n_e)
-    return n_e * 2 * math.pi * QE**4 / energy * np.log(coulomblog_arg) / EV
+    lossvec: npt.NDArray[np.float64] = n_e * 2 * math.pi * QE**4 / energy * np.log(coulomblog_arg) / EV
+    return lossvec
 
 
 def _get_n_e_limit(energy_ev: float) -> float:

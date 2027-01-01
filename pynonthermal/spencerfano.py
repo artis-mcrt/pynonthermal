@@ -2042,7 +2042,8 @@ class SpencerFanoSolver:
             # the integral from ionpot_ev to epsilon of atan[(x - ionpot_ev) / J] dx. It is zero for an
             # epsilon below ionpot_ev, because no secondary has an energy below zero.
             u = np.maximum(epsilon - ionpot_ev, 0.0) / J
-            return J * (u * np.arctan(u) - 0.5 * np.log1p(u * u))
+            integral: npt.NDArray[np.float64] = J * (u * np.arctan(u) - 0.5 * np.log1p(u * u))
+            return integral
 
         atan_integral_uppers = atan_integral(epsilon_uppers)
 
@@ -3940,8 +3941,9 @@ class SpencerFanoSolver:
             # the integral from ionpot_ev to epsilon of the atan function, which keeps its value at the
             # upper limit of epsilon above that limit
             u = np.maximum(np.minimum(epsilon, epsilon_uppers) - ionpot_ev, 0.0) / J
-            integral = J * (u * np.arctan(u) - 0.5 * np.log1p(u * u))
-            return integral + atan_uppers * np.maximum(epsilon - epsilon_uppers, 0.0)
+            integral: npt.NDArray[np.float64] = J * (u * np.arctan(u) - 0.5 * np.log1p(u * u))
+            integral_above: npt.NDArray[np.float64] = atan_uppers * np.maximum(epsilon - epsilon_uppers, 0.0)
+            return integral + integral_above
 
         valid = (atan_uppers > 0.0) & (channel.xs_grid > 0.0)
         norm = np.where(valid, atan_uppers, 1.0)

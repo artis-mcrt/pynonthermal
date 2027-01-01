@@ -72,9 +72,10 @@ def test_check_of_the_last_interval_keeps_the_error_of_an_invalid_potential() ->
     # that the build rejects, so that the build names the fault. With float() on each value, an array with
     # one invalid value gave a TypeError of float().
     sf = pynonthermal.SpencerFanoSolver(emin_ev=1, emax_ev=101, npts=101)
-    for ionpot_ev in (np.array([-1.0]), np.array([0.0]), np.array([math.nan])):
+    bad_ionpots_ev: list[t.Any] = [np.array([-1.0]), np.array([0.0]), np.array([math.nan])]
+    for ionpot_ev in bad_ionpots_ev:
         with pytest.raises(ValueError, match="ionpot_ev must be greater than zero and finite"):
-            sf.add_ionisation_channel(8, 1, 1e8, t.cast("float", ionpot_ev), np.zeros_like)
+            sf.add_ionisation_channel(8, 1, 1e8, ionpot_ev, np.zeros_like)
     assert not sf._ionisation_channels
 
 
