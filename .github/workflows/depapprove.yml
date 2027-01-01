@@ -1,6 +1,7 @@
 ---
 name: Dependabot auto-merge
-on: pull_request_target
+# GitHub blocks the event pull_request_target on public repositories by default.
+on: pull_request
 permissions:
     contents: write
     pull-requests: write
