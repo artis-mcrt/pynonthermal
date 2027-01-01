@@ -254,6 +254,6 @@ def get_lotz_xs_ionisation_vec(
         part_sigma_shell = (
             electronsinshell / p * (np.log(betasq * ME * CLIGHT**2 / 2.0 / p) - np.log(1 - betasq) - betasq)
         )
-        xs = 2 * lotz_a_cm2_ev2 * EV * EV / betasq / ME / CLIGHT**2 * part_sigma_shell
+        xs: npt.NDArray[np.float64] = 2 * lotz_a_cm2_ev2 * EV * EV / betasq / ME / CLIGHT**2 * part_sigma_shell
 
     return np.where(valid & (part_sigma_shell > 0), xs, 0.0)
